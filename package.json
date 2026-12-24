@@ -1,0 +1,23 @@
+{
+  "name": "riverbound",
+  "version": "0.1.0",
+  "description": "A cinematic beaver swimming game",
+  "scripts": {
+    "dev": "vite --open",
+    "build": "tsc && vite build",
+    "preview": "vite preview --open",
+    "test": "node --test --experimental-strip-types tests/*.test.ts",
+    "models": "python3 tools/build_models.py"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-singlefile": "^2.3.4"
+  },
+  "private": true,
+  "type": "module"
+}
