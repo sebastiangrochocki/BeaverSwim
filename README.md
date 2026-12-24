@@ -18,9 +18,16 @@ A beaver in a Santa hat swims down a golden-hour forest river.
 |---|---|
 | A / D or arrows | Steer |
 | W / S | Swim harder / drift |
+| Space | Dash, when the bar is full (about 5 seconds to refill) |
+| Hold Shift | Dive, and pass under logs and fallen trees |
 | Mouse drag, scroll | Look around, zoom |
 | C, P, R, M | Cinematic camera, pause, restart, sound |
-| Touch | Drag to steer, push up to swim harder |
+| Touch | Drag to steer, push up to swim harder, Dash and Dive buttons |
+
+## Modes
+- **Start swimming:** the scored run.
+- **Race 3 beavers:** 360 m against three rivals with the same physics as you. They dash and dive too.
+- **Free swim:** no score, no finish.
 
 Add `#perf` to the address to see frame rate, draw calls and triangles.
 
@@ -35,5 +42,7 @@ Textures, sky, sound and music are all generated in code, so there are no third-
 ## Differences from docs/DESIGN.md
 - Models come from Python instead of Blender or a bought asset.
 - The Santa hat and the visible tail flap at the surface are art direction. Real beavers mostly trail the tail when swimming at the surface.
+- The dash is faster than a real beaver (about 3.4 m/s, against roughly 2 m/s).
+- Diving, left out of the first version in the design, is now in.
 - A small custom collision system replaces Rapier, which this prototype did not need.
 - Sound, menus, scoring and Free Swim came in earlier than planned.

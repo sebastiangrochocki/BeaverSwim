@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Riverbound</title>
-<meta name="claude:search" content="A 3D browser game: steer a beaver in a red Santa hat down a golden-hour forest river, seen from behind. Avoid rocks, drifting logs and fallen trees, walk onto gravel beaches, or relax in free swim. Realistic nature look, like an interactive wildlife documentary.">
+<meta name="claude:search" content="A 3D browser game: steer a beaver in a red Santa hat down a golden-hour forest river, seen from behind. Race three rival beavers, dash, dive under fallen trees with an underwater camera, or relax in free swim. Realistic nature look, like an interactive wildlife documentary.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant:wght@500;600&family=Figtree:wght@400;500&display=swap">
 <style>
@@ -21,10 +21,16 @@ p{margin:6px 0 20px;max-width:34ch;text-shadow:0 1px 6px rgba(0,0,0,.5)}
 button{font:500 17px/1 Figtree,system-ui,sans-serif;color:var(--ink);background:none;border:0;min-height:44px;cursor:pointer;padding:0 4px;text-align:left;width:max-content}
 .go{background:var(--red);padding:0 26px;min-height:52px;border-radius:4px;margin-bottom:6px;font-size:18px}.go:hover{background:#cb1c22}
 button:not(.go):hover{text-decoration:underline;text-underline-offset:5px}button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
-.set{display:flex;flex-wrap:wrap;gap:0 16px;align-items:center;margin-top:22px;font-size:15px}.set button{font-size:15px;opacity:.72}.set [data-q][aria-pressed=true]{opacity:1;text-decoration:underline;text-underline-offset:5px}
+.set{max-width:min(460px,40vw);display:flex;flex-wrap:wrap;gap:0 16px;align-items:center;margin-top:22px;font-size:15px}.set button{font-size:15px;opacity:.72}.set [data-q][aria-pressed=true]{opacity:1;text-decoration:underline;text-underline-offset:5px}
 #hud{position:fixed;left:22px;right:14px;top:14px;display:flex;gap:18px;align-items:center;font-variant-numeric:tabular-nums;text-shadow:0 1px 5px rgba(0,0,0,.6);pointer-events:none}#hud button{margin-left:auto;pointer-events:auto;padding:0 10px}
 [data-state=menu] #hud,[data-state=end] #hud{display:none}
 #hint{position:fixed;left:0;right:0;top:11vh;text-align:center;padding:0 20px;text-shadow:0 1px 6px rgba(0,0,0,.75);pointer-events:none}body:not([data-state=play]) #hint{display:none}
+#count{position:fixed;inset:0;display:grid;place-items:center;padding-bottom:34vh;font:600 clamp(90px,17vw,190px)/1 Cormorant,Georgia,serif;opacity:0;pointer-events:none;text-shadow:0 2px 24px rgba(0,0,0,.45)}
+#act{position:fixed;right:22px;bottom:20px;display:flex;gap:10px;align-items:end;-webkit-touch-callout:none;touch-action:none}body:not([data-state=play]) #act{display:none}
+#dash{width:190px;padding:0;text-shadow:0 1px 5px rgba(0,0,0,.7);opacity:.75}#dash.ready{opacity:1}#dash:hover{text-decoration:none}#dash i{display:block;height:10px;margin-top:9px;border-radius:5px;background:rgba(20,12,4,.55);overflow:hidden}#fill{display:block;height:100%;background:#d9a441;transform-origin:left}#dash.ready #fill{background:#e2322f}
+#dive{padding:0 22px;border-radius:26px;min-height:52px;background:rgba(20,12,4,.5)}
+#board{list-style:none;margin:14px 0 8px;padding:0;width:min(380px,100%);font-variant-numeric:tabular-nums}#board li{display:flex;gap:16px;padding:7px 0;border-bottom:1px solid rgba(255,246,232,.22)}#board span:first-child{width:2.2em}#board span:last-child{margin-left:auto}#board .me{font-weight:500;color:#ffd58a}
+@media(max-width:860px),(max-aspect-ratio:11/10){.screen{justify-content:flex-start;padding-top:max(9vh,64px);background:linear-gradient(180deg,rgba(18,12,5,.72),rgba(18,12,5,.35) 55%,transparent 80%)}.set{max-width:420px}#hud{gap:13px;left:16px}}
 #stick{position:fixed;left:-52px;top:-52px;width:104px;height:104px;border-radius:50%;border:1.5px solid rgba(255,246,232,.5);pointer-events:none}#knob{position:absolute;left:30px;top:30px;width:40px;height:40px;border-radius:50%;background:rgba(255,246,232,.55)}
 #load{position:fixed;inset:0;background:#1d1a14;display:grid;place-content:center;text-align:center;padding:24px;transition:opacity 1.3s}#load.gone{opacity:0;pointer-events:none}#load p{margin:10px auto}
 #perf{position:fixed;left:10px;bottom:8px;font:13px ui-monospace,monospace;text-shadow:0 1px 3px #000}
@@ -34,12 +40,12 @@ button:not(.go):hover{text-decoration:underline;text-underline-offset:5px}button
 <body data-state="load">
 <canvas id="view" tabindex="-1" aria-label="A beaver in a Santa hat swimming down a river"></canvas>
 <div id="vig"></div><div id="fade"></div>
-<div id="hud" hidden><span id="dist">0 m</span><span id="score">0 points</span><button id="pauseB">Pause</button></div>
-<div id="hint" hidden></div><div id="stick" hidden><div id="knob"></div></div>
-<section class="screen" id="menuS"><h1>Riverbound</h1><p>One beaver, one river, the last hour of light.</p><button class="go" id="start">Start swimming</button><button id="free">Free swim</button>
+<div id="hud" hidden><span id="dist">0 m</span><span id="place" hidden></span><span id="clock" hidden></span><span id="score">0 points</span><button id="pauseB">Pause</button></div>
+<div id="count"></div><div id="act"><button id="dive" hidden>Dive</button><button id="dash" tabindex="-1"><span id="dashT">Dash</span><i><b id="fill"></b></i></button></div><div id="hint" hidden></div><div id="stick" hidden><div id="knob"></div></div>
+<section class="screen" id="menuS"><h1>Riverbound</h1><p>One beaver, one river, the last hour of light.</p><button class="go" id="start">Start swimming</button><button id="race">Race 3 beavers</button><button id="free">Free swim</button>
 <div class="set"><span>Graphics</span><button data-q="auto">Auto</button><button data-q="high">High</button><button data-q="medium">Medium</button><button data-q="low">Low</button><button id="sound">Sound on</button><button class="music">Music on</button></div></section>
-<section class="screen" id="pauseS"><h2>Paused</h2><p>A and D steer, W swims harder, S drifts. Drag to look around, scroll to zoom, C for the slow cinematic camera.</p><button class="go" id="resume">Keep swimming</button><button id="restart">Start again</button><button class="music">Music on</button><button id="menu">Main menu</button></section>
-<section class="screen" id="endS"><h2>Open water</h2><p id="result"></p><button class="go" id="again">Swim it again</button><button id="on">Keep drifting</button></section>
+<section class="screen" id="pauseS"><h2>Paused</h2><p>A and D steer, W swims harder, S drifts. Space dashes when the bar is full. Hold Shift to dive under logs and fallen trees. Drag to look around, scroll to zoom, C for the slow cinematic camera.</p><button class="go" id="resume">Keep swimming</button><button id="restart">Start again</button><button class="music">Music on</button><button id="menu">Main menu</button></section>
+<section class="screen" id="endS"><h2 id="endT">Open water</h2><ol id="board" hidden></ol><p id="result"></p><button class="go" id="again">Swim it again</button><button id="on">Keep drifting</button><button id="menu2">Main menu</button></section>
 <div id="load"><h1>Riverbound</h1><p id="loadT">Filling the river</p></div>
 <div id="perf" hidden></div>
 <script type="module" src="/src/main.ts"></script>

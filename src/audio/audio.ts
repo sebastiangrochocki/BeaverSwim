@@ -1,8 +1,8 @@
 // All sound is synthesised at run time, so there are no audio files or licences to track.
 export class Sound {
-  c: AudioContext | null = null; master!: GainNode; private rush!: GainNode; private body!: GainNode; private noise!: AudioBuffer; private bird = 2; private pecker = 9; private owl = 16; private gust!: GainNode; private bus!: GainNode; private wet!: GainNode; private bar = 0; private nextBar = 0; muted = false; music = true;
+  c: AudioContext | null = null; master!: GainNode; private lid!: BiquadFilterNode; private rush!: GainNode; private body!: GainNode; private noise!: AudioBuffer; private bird = 2; private pecker = 9; private owl = 16; private gust!: GainNode; private bus!: GainNode; private wet!: GainNode; private bar = 0; private nextBar = 0; muted = false; music = true;
   start() {
-    if (this.c) { this.c.resume(); return; } try { this.c = new AudioContext(); } catch { return; } const c = this.c; this.master = c.createGain(); this.master.gain.value = 0; this.master.connect(c.destination); this.master.gain.linearRampToValueAtTime(this.muted ? 0 : .8, c.currentTime + 2);
+    if (this.c) { this.c.resume(); return; } try { this.c = new AudioContext(); } catch { return; } const c = this.c; this.master = c.createGain(); this.master.gain.value = 0; this.lid = c.createBiquadFilter(); this.lid.type = 'lowpass'; this.lid.frequency.value = 20000; this.master.connect(this.lid).connect(c.destination); this.master.gain.linearRampToValueAtTime(this.muted ? 0 : .8, c.currentTime + 2);
     this.noise = c.createBuffer(1, c.sampleRate * 4, c.sampleRate); const d = this.noise.getChannelData(0); let b = 0; for (let i = 0; i < d.length; i++) { b = b * .94 + (Math.random() * 2 - 1) * .06; d[i] = b * 3.5; } const F = 4000; for (let i = 0; i < F; i++) d[i] = d[i] * (i / F) + d[d.length - F + i] * (1 - i / F);
     const loop = (type: BiquadFilterType, f: number, g: number, rate: number) => { const s = c.createBufferSource(), q = c.createBiquadFilter(), a = c.createGain(); s.buffer = this.noise; s.loop = true; s.loopEnd = (d.length - F) / c.sampleRate; s.playbackRate.value = rate; q.type = type; q.frequency.value = f; q.Q.value = .6; a.gain.value = g; s.connect(q).connect(a).connect(this.master); s.start(); return a; };
     loop('lowpass', 420, .15, .7); this.rush = loop('bandpass', 1300, .1, 1); this.body = loop('bandpass', 620, 0, 1.3); this.gust = loop('highpass', 2600, .03, .5); this.forest(); this.band();
@@ -16,6 +16,10 @@ export class Sound {
     const c = this.c!; this.bus = c.createGain(); this.bus.gain.value = this.music ? 1.5 : 0; this.bus.connect(this.master); const n = c.sampleRate * 4, ir = c.createBuffer(2, n, c.sampleRate); for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < n; i++) { lp += ((Math.random() * 2 - 1) - lp) * .35; d[i] = lp * Math.pow(1 - i / n, 3); } }
     const r = c.createConvolver(); r.buffer = ir; this.wet = c.createGain(); this.wet.gain.value = .8; this.wet.connect(r).connect(this.bus); this.nextBar = c.currentTime + 2.5;
   }
+  /** Everything goes dull and close when the camera is under water. */
+  submerge(on: boolean) { if (this.c && on !== this.sunk) { this.sunk = on; this.lid.frequency.setTargetAtTime(on ? 420 : 20000, this.c.currentTime, on ? .06 : .12); } }
+  private sunk = false;
+  beep(high: boolean) { if (this.c?.state === 'running') this.note(high ? 81 : 69, this.c.currentTime, high ? 1.2 : .5, .16, false); }
   setMusic(on: boolean) { this.music = on; if (this.c) this.bus.gain.setTargetAtTime(on ? 1.5 : 0, this.c.currentTime, .4); }
   private note(m: number, t: number, len: number, g: number, soft: boolean) {
     const c = this.c!, f = 440 * Math.pow(2, (m - 69) / 12), a = c.createGain(), q = c.createBiquadFilter(); q.type = 'lowpass'; q.frequency.value = soft ? 700 : 2400; a.gain.setValueAtTime(0, t);
@@ -31,7 +35,7 @@ export class Sound {
   }
   mute(m: boolean) { this.muted = m; if (this.c) this.master.gain.setTargetAtTime(m ? 0 : .8, this.c.currentTime, .1); }
   private burst(f: number, g: number, len: number, q = 1) { const c = this.c; if (!c || c.state !== 'running') return; const s = c.createBufferSource(), b = c.createBiquadFilter(), a = c.createGain(), t = c.currentTime; s.buffer = this.noise; b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(f * 1.5, t); b.frequency.exponentialRampToValueAtTime(f * .5, t + len); a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + len * .15); a.gain.exponentialRampToValueAtTime(.001, t + len); s.connect(b).connect(a).connect(this.master); s.start(t, Math.random() * 3, len + .05); }
-  event(type: string, p: number) { if (type === 'stroke') this.burst(480 + Math.random() * 260, .10 + .22 * p, .32); if (type === 'flap') { this.burst(1500 + Math.random() * 500, .05 + .12 * p, .16, .7); this.burst(260, .10 + .16 * p, .14, 1.2); } if (type === 'enter') this.burst(900, .55, .6, .6); if (type === 'bump') { this.burst(130, 1.2 * p + .2, .25, 2); this.burst(900, .4 * p, .4); } }
+  event(type: string, p: number) { if (type === 'stroke') this.burst(480 + Math.random() * 260, .10 + .22 * p, .32); if (type === 'flap') { this.burst(1500 + Math.random() * 500, .05 + .12 * p, .16, .7); this.burst(260, .10 + .16 * p, .14, 1.2); } if (type === 'dash') { this.burst(1100, .75 * p, .7, .6); this.burst(300, .5 * p, .5); } if (type === 'dive' || type === 'surface') { this.burst(520, .8 * p, .55, .6); this.burst(1700, .35 * p, .4, .7); } if (type === 'enter') this.burst(900, .55, .6, .6); if (type === 'bump') { this.burst(130, 1.2 * p + .2, .25, 2); this.burst(900, .4 * p, .4); } }
   update(dt: number, flow: number, speed: number) {
     const c = this.c; if (!c) return; this.rush.gain.setTargetAtTime(.035 + flow * .22, c.currentTime, .5); this.body.gain.setTargetAtTime(Math.min(.2, speed * .07), c.currentTime, .3);
     this.play(); this.gust.gain.setTargetAtTime(.022 + .03 * Math.pow(.5 + .5 * Math.sin(c.currentTime * .21) * Math.sin(c.currentTime * .083 + 1), 2), c.currentTime, .6);

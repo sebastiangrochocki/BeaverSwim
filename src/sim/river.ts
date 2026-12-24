@@ -65,30 +65,28 @@ export function layout(seed: number) {
   const hero: [number, number, number][] = [[46, .62, .8], [72, -.45, .85], [77, -.72, .6], [98, .2, .55], [122, -.55, .8], [148, .55, .7], [196, -.35, .75], [262, .3, .9], [272, -.5, 1], [281, .62, .7], [290, -.05, .85], [303, .5, 1], [312, -.5, .7]];
   const put = (s: number, u: number, r: number) => { const p = at(s, u * halfWidth(s)); rocks.push({ ...p, r, h: .25 + R() * .35, kind: Math.floor(R() * 4), rot: R() * 6.28 }); };
   hero.forEach(([s, u, r]) => put(s, u, r));
-  for (const [s, side, len] of [[172, -1, 4.5], [334, 1, 6.0]]) { const p = at(s, side * (halfWidth(s) + .3)); trunks.push({ ...p, dx: -side * .93, dz: -.36, len, r: .24 }); }
-  for (let i = 0; i < 34; i++) {
-    const s = 60 + R() * 285, r = .25 + R() * .4, u = (R() < .5 ? -1 : 1) * (.45 + R() * .5);
-    if (s > 200 && s < 250) continue;
+  for (const [s, side, len] of [[116, -1, 4.6], [172, -1, 4.5], [209, 1, 3.8], [310, -1, 4.2], [334, 1, 6.0]]) { const p = at(s, side * (halfWidth(s) + .3)); trunks.push({ ...p, dx: -side * .93, dz: -.36, len, r: .24 }); }
+  for (let i = 0; i < 78; i++) {
+    const s = 34 + R() * 316, r = .22 + R() * .45, u = (R() < .5 ? -1 : 1) * (.18 + R() * .76);
+    if (s > 222 && s < 246) continue;
     put(s, u, r); if (!routeOpen(rocks, trunks)) rocks.pop();
   }
-  for (const s of [54, 88, 136, 214, 256, 268, 296, 318]) {
+  for (const s of [38, 54, 66, 88, 102, 128, 140, 156, 186, 214, 230, 244, 256, 268, 284, 296, 318, 342]) {
     const p = at(s + R() * 5, (R() - .5) * halfWidth(s)); logs.push({ ...p, yaw: R() * 3.14, vx: 0, vz: 0, w: (R() - .5) * .1, len: 1.5 + R() * 1.1, r: .15 + R() * .05, kind: Math.floor(R() * 2) });
   }
   return { rocks, logs, trunks };
 }
 
 /** Flood fill down the river with the obstacles grown by half the route width. */
+const COLS = 60, STEP = .4, ROWS = new Map<number, { c: number; lim: number }>();
 export function routeOpen(rocks: Obstacle[], trunks: Trunk[] = [], width = 1.6) {
-  const step = .4, cols = 60; let open = new Array(cols).fill(true);
-  for (let s = 40; s < LENGTH; s += step) {
-    const near = rocks.filter(r => Math.abs(-r.z - s) < r.r + width), fell = trunks.filter(k => Math.abs(-k.z - s) < k.len + 2), c = centre(s), lim = halfWidth(s) - width / 2 - .3;
-    const free = Array.from({ length: cols }, (_, i) => {
-      const t = (i - cols / 2 + .5) * step, x = c + t; if (Math.abs(t) > lim) return false;
-      if (near.some(r => Math.hypot(r.x - x, r.z + s) < r.r + width / 2)) return false;
-      return !fell.some(k => segDist(x, -s, k.x, k.z, k.x + k.dx * k.len, k.z + k.dz * k.len).d < k.r + width / 2);
-    });
-    const next = free.map((f, i) => f && (open[i] || open[i - 1] || open[i + 1]));
-    if (!next.some(Boolean)) return false; open = next;
+  let open = new Uint8Array(COLS).fill(1), next = new Uint8Array(COLS);
+  for (let n = 0, s = 30; s < LENGTH; s = 30 + ++n * STEP) {
+    let row = ROWS.get(n); if (!row) ROWS.set(n, row = { c: centre(s), lim: halfWidth(s) - .3 }); let any = 0;
+    for (let i = 0; i < COLS; i++) { const t = (i - COLS / 2 + .5) * STEP; next[i] = Math.abs(t) <= row.lim - width / 2 && (open[i] || (i && open[i - 1]) || open[i + 1]) ? 1 : 0; }
+    for (const r of rocks) { const m = r.r + width / 2, dz = r.z + s; if (Math.abs(dz) >= m) continue; const h = Math.sqrt(m * m - dz * dz); for (let i = 0; i < COLS; i++) if (Math.abs(row.c + (i - COLS / 2 + .5) * STEP - r.x) < h) next[i] = 0; }
+    for (const k of trunks) { if (Math.abs(k.z + s) > k.len + 2) continue; for (let i = 0; i < COLS; i++) if (next[i] && segDist(row.c + (i - COLS / 2 + .5) * STEP, -s, k.x, k.z, k.x + k.dx * k.len, k.z + k.dz * k.len).d < k.r + width / 2) next[i] = 0; }
+    for (let i = 0; i < COLS; i++) any |= next[i]; if (!any) return false; [open, next] = [next, open];
   }
   return true;
 }

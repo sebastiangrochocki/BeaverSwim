@@ -110,8 +110,8 @@ def brim_f(p):
     r = np.hypot(q[..., 0], q[..., 2] * .96)
     return np.hypot(r - .084, y * .85) - .0215 + fluff(p, .003, 210)
 def hat():
-    cloth = mesh(cloth_f, (-.13, .11, -.49), (.16, .34, -.25), .0055, RED, H)
-    brim = mesh(brim_f, (-.13, .09, -.51), (.13, .21, -.25), .0055, WHITE, H)
+    cloth = mesh(cloth_f, (-.13, .11, -.49), (.16, .34, -.25), .0075, RED, H)
+    brim = mesh(brim_f, (-.13, .09, -.51), (.13, .21, -.25), .0070, WHITE, H)
     return join(cloth, brim)
 POM = tuple(hat_pts[-1])
 def pom():
@@ -189,7 +189,7 @@ def icosphere(sub):
         t = nt
     return np.array(v), np.array(t)
 
-def rock(seed, sub=4):
+def rock(seed, sub=3):
     """Unit-radius river boulder: rounded, with a few worn flat faces."""
     r = np.random.default_rng(seed); N = Noise(seed); v, t = icosphere(sub); d = np.ones(len(v))
     for _ in range(9):
@@ -332,7 +332,7 @@ if __name__ == "__main__":
         "hindL": hind(-1), "hindR": hind(1), "foreL": fore(-1), "foreR": fore(1),
         **{f"rock{i}": rock(20 + i) for i in range(4)}, **{f"stone{i}": rock(20 + i, 2) for i in range(4)},
         **{f"log{i}": log(40 + i) for i in range(2)}, "fallen": fallen(),
-        **{f"spruce{i}": spruce(60 + i, 30, 9, (.22, .17, .26)[i]) for i in range(3)},
+        **{f"spruce{i}": spruce(60 + i, 25, 8, (.22, .17, .26)[i]) for i in range(3)},
         **{f"spruceFar{i}": spruce(60 + i, 13, 6, (.24, .19, .28)[i]) for i in range(3)},
         "trunk": trunk(), "reeds": blades(1, 34, .32, 1.35, .007, .30), "grass": blades(2, 46, .30, .36, .005, .8),
     }, OUT)

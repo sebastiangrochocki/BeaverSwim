@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World } from '../src/sim/world.ts';
+import { Race, pilot } from '../src/sim/race.ts';
 import { LENGTH, centre, current, ground, halfWidth, layout, routeOpen } from '../src/sim/river.ts';
 
 const run = (w: World, sec: number, f: (w: World) => { effort: number; steer: number }) => { for (let i = 0; i < sec * 60; i++) { w.step(f(w)); w.events.length = 0; } };
@@ -26,16 +27,25 @@ test('it can walk onto the gravel beach and swim again', () => {
 test('a simple pilot finishes the run on several seeds', () => {
   for (const seed of [1, 7, 12, 30, 77]) {
     const w = new World(seed); let t = 0;
-    while (!w.finished && t < 400) { w.step(pilot(w)); w.events.length = 0; t += 1 / 60; assert.ok(Number.isFinite(w.x + w.y + w.z)); }
+    while (!w.finished && t < 400) { w.step({ ...pilot(w), effort: .8 }); w.events.length = 0; t += 1 / 60; assert.ok(Number.isFinite(w.x + w.y + w.z)); }
     console.log(`seed ${seed}: ${t.toFixed(0)} s, ${w.bumps} bumps, score ${w.score.toFixed(0)}`); assert.ok(w.finished, 'seed ' + seed);
   }
 });
-function pilot(w: World) {
-  let best = 0, cost = 1e9;
-  for (let a = -.9; a <= .9; a += .15) {
-    let c = Math.abs(a) * .5; for (const d of [1.5, 3, 5]) { const s = w.s + d, x = w.x + Math.tan(a) * d, t = Math.abs(x - centre(s)) / halfWidth(s); c += Math.max(0, t - .55) * 9;
-      for (const r of w.rocks) if (Math.hypot(r.x - x, r.z + s) < r.r + .7) c += 6 / d * 2; for (const k of w.trunks) for (let u = 0; u <= 1; u += .1) if (Math.hypot(k.x + k.dx * k.len * u - x, k.z + k.dz * k.len * u + s) < .9) c += 1; for (const l of w.logs) if (Math.hypot(l.x - x, l.z + s) < l.len / 2 + .5) c += 5 / d; }
-    if (c < cost) { cost = c; best = a; }
+test('dash is quick, short, and needs a full bar', () => {
+  const w = bare(); run(w, 6, () => ({ effort: 1, steer: 0 })); w.step({ effort: 1, steer: 0, dash: true }); let top = 0; for (let i = 0; i < 90; i++) { w.step({ effort: 1, steer: 0, dash: true }); top = Math.max(top, w.rel); }
+  console.log('dash top speed', top.toFixed(2)); assert.ok(top > 2.8 && top < 3.6); assert.ok(w.dash <= 0 && w.energy < .5); w.step({ effort: 1, steer: 0, dash: true }); assert.ok(w.dash <= 0, 'no second dash yet');
+  run(w, 5.2, () => ({ effort: 1, steer: 0 })); assert.equal(w.energy, 1); w.step({ effort: 1, steer: 0, dash: true }); assert.ok(w.dash > 0);
+});
+test('races finish, stay close, and can be won or lost', () => {
+  const places: number[] = [];
+  for (const [skill, dashes] of [[1, true], [1, false], [.75, false], [.5, false]] as [number, boolean][]) {
+    const w = new World(7), r = new Race(w); let t = 0;
+    while (r.order.length < 4 && t < 300) { const p = pilot(w); w.step({ effort: skill, steer: p.steer, dash: dashes && p.clear < 1.2 }); w.events.length = 0; r.step(); r.rivals.forEach(o => { o.events.length = 0; }); t += 1 / 60; }
+    assert.equal(r.order.length, 4, 'all finish'); places.push(r.place); console.log('skill', skill, dashes, r.results().map(x => x.name + ' ' + x.time!.toFixed(0)).join(', '));
   }
-  return { effort: .8, steer: Math.max(-1, Math.min(1, (best - w.yaw) * 2.5 - w.yawRate * .5)) };
-}
+  assert.ok(places[0] <= 2); assert.equal(places[3], 4);
+});
+test('it dives under a fallen tree without touching it, and surfaces after', () => {
+  const go = (dive: boolean) => { const w = new World(7); w.rocks = []; w.logs = []; const k = w.trunks[1]; w.x = k.x + k.dx * 2.6; w.z = k.z + 5; let deep = 0, under = false; for (let i = 0; i < 60 * 7; i++) { w.step({ effort: 1, steer: 0, dive: dive && w.z > k.z - 1.2 }); deep = Math.min(deep, w.y); under ||= w.under; } return { w, deep, under, past: w.z < k.z - 1 }; };
+  const a = go(true), b = go(false); assert.equal(a.w.bumps, 0); assert.ok(a.past && a.under && a.deep < -.5); assert.ok(!a.w.under && a.w.y > -.1, 'back at the surface'); assert.ok(b.w.bumps > 0, 'without diving it bumps');
+});

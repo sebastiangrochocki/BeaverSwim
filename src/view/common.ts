@@ -8,11 +8,19 @@ export const GLSL_SUN = `const vec3 SUN=${v3(SUN)};const vec3 SUNC=${v3(SUN_COLO
 vec3 hazeCol(vec3 d){float a=max(dot(normalize(d),SUN),0.);return mix(HAZE,SUNHAZE,pow(a,5.)*.75);}
 float hazeAmt(float dist,float y){return 1.-exp(-dist*.0072*(.45+.9*exp(-max(y,0.)*.16)));}`;
 
+/** Under water: colour is absorbed with distance (red first) and replaced by glowing green-brown murk. */
+export const GLSL_UNDER = `
+vec3 murkCol(vec3 d){d=normalize(d);float u=d.y*.5+.5,s=max(dot(d,SUN),0.);return mix(vec3(.014,.030,.018),vec3(.13,.185,.085),pow(u,1.7))+vec3(.42,.36,.13)*pow(s,5.)*.6;}
+vec3 murk(vec3 c,vec3 d,float cy){float l=length(d);if(d.y+cy>0.)l*=clamp(-cy/max(d.y,1e-3),0.,1.);vec3 T=exp(-l*vec3(.36,.215,.31));return mix(murkCol(d),c,T);}
+vec2 ch2(vec2 p){return fract(sin(vec2(dot(p,vec2(127.1,311.7)),dot(p,vec2(269.5,183.3))))*43758.5453);}
+float cell(vec2 p,float t){vec2 g=floor(p),f=fract(p);float a=9.,b=9.;for(int y=-1;y<2;y++)for(int x=-1;x<2;x++){vec2 o=vec2(x,y),h=ch2(g+o);h=.5+.42*sin(t+6.2831*h);float d=length(o+h-f);if(d<a){b=a;a=d;}else b=min(b,d);}return b-a;}
+float caustic(vec2 p,float t){t=(t-1.)*1.6;p+=.16*vec2(sin(p.y*2.3+t),cos(p.x*2.1-t));float e=min(cell(p*1.9,t),cell(p*2.7+4.,-t*.8)*1.15);return pow(1.-smoothstep(0.,.42,e),3.)*1.5;}`;
+
 // Every built-in material gets haze that glows towards the sun and settles near the water.
 THREE.ShaderChunk.fog_pars_vertex = `#ifdef USE_FOG\nvarying vec3 vFogW;\n#endif`;
 THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG\nvFogW=transpose(mat3(viewMatrix))*mvPosition.xyz;\n#endif`;
-THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG\nuniform vec3 fogColor;uniform float fogDensity;varying vec3 vFogW;\n${GLSL_SUN}\n#endif`;
-THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG\ngl_FragColor.rgb=mix(gl_FragColor.rgb,hazeCol(vFogW),hazeAmt(length(vFogW),vFogW.y+cameraPosition.y));\n#endif`;
+THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG\nuniform vec3 fogColor;uniform float fogDensity;varying vec3 vFogW;\n${GLSL_SUN}${GLSL_UNDER}\n#endif`;
+THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG\nif(fogDensity>.5){vec3 fw=vFogW+cameraPosition;gl_FragColor.rgb=murk(gl_FragColor.rgb*(fw.y<0.?.55+caustic(fw.xz-SUN.xz/SUN.y*fw.y,fogDensity)*.85*exp(fw.y*.55):1.),vFogW,cameraPosition.y);}else gl_FragColor.rgb=mix(gl_FragColor.rgb,hazeCol(vFogW),hazeAmt(length(vFogW),vFogW.y+cameraPosition.y));\n#endif`;
 
 export type Quality = 'high' | 'medium' | 'low';
 export const PRESET = {
