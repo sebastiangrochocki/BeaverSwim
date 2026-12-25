@@ -35,6 +35,12 @@ button:not(.go):hover{text-decoration:underline;text-underline-offset:5px}button
 #load{position:fixed;inset:0;background:#1d1a14;display:grid;place-content:center;text-align:center;padding:24px;transition:opacity 1.3s}#load.gone{opacity:0;pointer-events:none}#load p{margin:10px auto}
 #perf{position:fixed;left:10px;bottom:8px;font:13px ui-monospace,monospace;text-shadow:0 1px 3px #000}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#field{position:fixed;right:18px;bottom:88px}body:not([data-state=play]) #field{display:none}
+#chart{cursor:zoom-in;width:clamp(110px,17vw,184px);display:block;aspect-ratio:1;border-radius:10%;background:#272e20dc;border:1px solid #fff4d466;box-shadow:0 6px 20px #0004}
+#mapToggle{position:absolute;bottom:0;right:0;font-size:13px;padding:5px 9px;background:#17231eda;border-radius:12px}
+#interact{position:fixed;bottom:11%;left:50%;transform:translateX(-50%);background:#19261fee;color:#ffe7b6;padding:10px 19px;border-radius:24px;border:1px solid #ffdc9766;white-space:nowrap;touch-action:none}
+#perf{white-space:pre;background:#0009;pointer-events:none}
+@media(max-width:720px){#interact{left:10px;transform:none;bottom:96px;font-size:14px;padding:10px}#chart{width:110px}}
 </style>
 </head>
 <body data-state="load">
@@ -47,6 +53,7 @@ button:not(.go):hover{text-decoration:underline;text-underline-offset:5px}button
 <section class="screen" id="pauseS"><h2>Paused</h2><p>A and D steer, W swims harder, S drifts. Space dashes when the bar is full. Hold Shift to dive under logs and fallen trees. Drag to look around, scroll to zoom, C for the slow cinematic camera.</p><button class="go" id="resume">Keep swimming</button><button id="restart">Start again</button><button class="music">Music on</button><button id="menu">Main menu</button></section>
 <section class="screen" id="endS"><h2 id="endT">Open water</h2><ol id="board" hidden></ol><p id="result"></p><button class="go" id="again">Swim it again</button><button id="on">Keep drifting</button><button id="menu2">Main menu</button></section>
 <div id="load"><h1>Riverbound</h1><p id="loadT">Filling the river</p></div>
+<div id="field" hidden><canvas id="chart" aria-label="River map" title="Tap to change map scale"></canvas><button id="mapToggle">Map</button><button id="interact" hidden></button></div>
 <div id="perf" hidden></div>
 <script type="module" src="/src/main.ts"></script>
 </body>

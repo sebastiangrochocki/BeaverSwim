@@ -35,7 +35,14 @@ export class Sound {
   }
   mute(m: boolean) { this.muted = m; if (this.c) this.master.gain.setTargetAtTime(m ? 0 : .8, this.c.currentTime, .1); }
   private burst(f: number, g: number, len: number, q = 1) { const c = this.c; if (!c || c.state !== 'running') return; const s = c.createBufferSource(), b = c.createBiquadFilter(), a = c.createGain(), t = c.currentTime; s.buffer = this.noise; b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(f * 1.5, t); b.frequency.exponentialRampToValueAtTime(f * .5, t + len); a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + len * .15); a.gain.exponentialRampToValueAtTime(.001, t + len); s.connect(b).connect(a).connect(this.master); s.start(t, Math.random() * 3, len + .05); }
-  event(type: string, p: number) { if (type === 'stroke') this.burst(480 + Math.random() * 260, .10 + .22 * p, .32); if (type === 'flap') { this.burst(1500 + Math.random() * 500, .05 + .12 * p, .16, .7); this.burst(260, .10 + .16 * p, .14, 1.2); } if (type === 'dash') { this.burst(1100, .75 * p, .7, .6); this.burst(300, .5 * p, .5); } if (type === 'dive' || type === 'surface') { this.burst(520, .8 * p, .55, .6); this.burst(1700, .35 * p, .4, .7); } if (type === 'enter') this.burst(900, .55, .6, .6); if (type === 'bump') { this.burst(130, 1.2 * p + .2, .25, 2); this.burst(900, .4 * p, .4); } }
+  event(type: string, p: number) {
+    if(type==='gnaw'){this.burst(1450+Math.random()*800,.29,.12,1.8);this.burst(410,.17,.08)}
+    if(type==='crack'){this.burst(950,.5,.32);this.burst(225,.45,.45)}
+    if(type==='timber'){this.burst(95,.9,.77);this.burst(2200,.2,1.1,.5)}
+    if(['lay','take','clack'].includes(type))this.burst(460+Math.random()*130,.32*p,.15,3);
+    if(type==='drop')this.burst(730,.35,.32);
+    if(type==='step')this.burst(330+Math.random()*320,.16,.13,.45);
+     if (type === 'stroke') this.burst(480 + Math.random() * 260, .10 + .22 * p, .32); if (type === 'flap') { this.burst(1500 + Math.random() * 500, .05 + .12 * p, .16, .7); this.burst(260, .10 + .16 * p, .14, 1.2); } if (type === 'dash') { this.burst(1100, .75 * p, .7, .6); this.burst(300, .5 * p, .5); } if (type === 'dive' || type === 'surface') { this.burst(520, .8 * p, .55, .6); this.burst(1700, .35 * p, .4, .7); } if (type === 'enter') this.burst(900, .55, .6, .6); if (type === 'bump') { this.burst(130, 1.2 * p + .2, .25, 2); this.burst(900, .4 * p, .4); } }
   update(dt: number, flow: number, speed: number) {
     const c = this.c; if (!c) return; this.rush.gain.setTargetAtTime(.035 + flow * .22, c.currentTime, .5); this.body.gain.setTargetAtTime(Math.min(.2, speed * .07), c.currentTime, .3);
     this.play(); this.gust.gain.setTargetAtTime(.022 + .03 * Math.pow(.5 + .5 * Math.sin(c.currentTime * .21) * Math.sin(c.currentTime * .083 + 1), 2), c.currentTime, .6);

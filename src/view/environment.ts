@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { beach, centre, ground, halfWidth, noise2, rng, smooth } from '../sim/river.ts';
+import { tryTree, type TreeSpot } from '../sim/forest.ts';
 import type { World } from '../sim/world.ts';
 import { SUN, type Quality, PRESET } from './common.ts';
 
@@ -28,6 +29,12 @@ function solid(tex: Tex, key: string, scale: number, moss: number, rough = .92) 
 }
 
 export class Environment {
+  private barkChunks:THREE.InstancedMesh[]=[];
+  private terrainTiles: {mesh: THREE.Mesh, z:number, full: THREE.BufferAttribute, coarse: THREE.BufferAttribute}[]=[];
+  private batches: {mesh:THREE.InstancedMesh, matrices:THREE.Matrix4[],range:number}[]=[];
+  private lastCell='';
+  activeTiles=0;
+  readonly stems = new Map<TreeSpot, { meshes: THREE.InstancedMesh[], index: number, base: THREE.Matrix4 }>();
   group = new THREE.Group(); inMirrorOff: THREE.Object3D[] = []; private chunks: { z: number; near: THREE.Object3D[]; far: THREE.Object3D[]; small: THREE.Object3D[]; weed: THREE.Object3D | null }[] = [];
   private logMeshes: THREE.Mesh[] = []; private wind = { value: 0 }; mist: THREE.Object3D; private leaves; private leafData: { x: number; z: number; r: number; sp: number }[] = [];
   constructor(geo: Geo, tex: Tex, private world: World) {
@@ -40,20 +47,37 @@ export class Environment {
       const s = -20 + R() * 420, side = R() < .5 ? -1 : 1, hw = halfWidth(s), b = beach(s, side), t = side * (hw + (R() * R() * (b > .3 ? 5 : 2.2) - .75)), x = centre(s) + t, g = ground(x, -s), r = .05 + Math.pow(R(), 4) * (.55 - .3 * b); if (g > .7 || g < -.45) continue;
       dummy.position.set(x, g + r * .12, -s); dummy.rotation.set(R() * .5, R() * 6.28, R() * .5); dummy.scale.set(r, r * .85, r * (.8 + R() * .5)); dummy.updateMatrix(); st[i % 4].push(dummy.matrix.clone());
     }
-    rk.forEach((l, i) => l.length && inst(geo('rock' + i), rockM, l)); st.forEach((l, i) => { const m = inst(geo('stone' + i), rockM, l, false); this.inMirrorOff.push(m); });
+    rk.forEach((l,i)=>{if(l.length)this.batches.push({mesh:inst(geo('rock'+i),rockM,l),matrices:l,range:72})}); st.forEach((l, i) => { const m = inst(geo('stone' + i), rockM, l, false); this.batches.push({mesh:m,matrices:l,range:23}); this.inMirrorOff.push(m); });
     for (const l of world.logs) { const m = new THREE.Mesh(geo('log' + l.kind), barkM); m.scale.set(l.len / 3, l.r / .165, l.r / .165); m.castShadow = m.receiveShadow = true; this.group.add(m); this.logMeshes.push(m); }
     for (const k of world.trunks) { const m = new THREE.Mesh(geo('fallen'), barkM); m.position.set(k.x, .10, k.z); m.rotation.y = Math.atan2(-k.dz, k.dx); m.rotation.z = -.012; m.scale.setScalar(k.len / 7 * 1.02); m.scale.y *= 1.2; m.scale.z *= 1.2; m.castShadow = m.receiveShadow = true; this.group.add(m); }
 
     // foliage, in 40 m chunks so distant ones can drop detail
     const needle = this.foliage(new THREE.MeshStandardMaterial({ map: tex.needles, vertexColors: true, alphaTest: .30, side: THREE.DoubleSide, roughness: .85 }), 'needle', .012, .75, true);
     const blade = this.foliage(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: .7 }), 'blade', .09, 1.0, false), trunkM = solid(tex, 'trunk', 1.2, .3);
+    // Each exported bough has two six-vertex strips. Keep just the outer
+    // corners for the distant pass while preserving the original needle UVs.
+    const distant=[0,1,2].map(k=>{
+      const g=geo('spruceFar'+k).clone(), indices:number[]=[];
+      for(let i=0;i<g.attributes.position.count;i+=12)
+        indices.push(i,i+2,i+11,i,i+11,i+9);
+      g.setIndex(indices);return g;
+    });
+    const woods: TreeSpot[] = [];
     for (let c = -1; c < 13; c++) {
-      const s0 = c * 40, trees: THREE.Matrix4[][] = [[], [], []], tint: THREE.Color[][] = [[], [], []], reeds: THREE.Matrix4[] = [], grass: THREE.Matrix4[] = [], weed: THREE.Matrix4[] = [];
+      const spots: TreeSpot[][] = [[],[],[]]; const s0 = c * 40, trees: THREE.Matrix4[][] = [[], [], []], tint: THREE.Color[][] = [[], [], []], reeds: THREE.Matrix4[] = [], grass: THREE.Matrix4[] = [], weed: THREE.Matrix4[] = [];
       for (let i = 0; i < 190; i++) {
-        const s = s0 + R() * 40, side = R() < .5 ? -1 : 1, e = 1.6 + Math.pow(R(), 1.35) * 52, t = side * (halfWidth(s) + e), b = beach(s, side); if (e < 5 && (b > .2 || R() < .35)) continue;
-        if (noise2(s * .09 + side * 40, e * .12) < .30) continue;
-        const x = centre(s) + t, h = (e < 7 ? 5 + R() * 11 : 10 + R() * 13) * (R() < .15 ? .45 : 1), k = Math.floor(R() * 3); dummy.position.set(x, ground(x, -s) - .1, -s); dummy.rotation.set((R() - .5) * .05, R() * 6.28, (R() - .5) * .05); dummy.scale.set(h * (.85 + R() * .3), h, h * (.85 + R() * .3)); dummy.updateMatrix(); trees[k].push(dummy.matrix.clone());
-        tint[k].push(new THREE.Color().setHSL(.21 + R() * .07, .25 + R() * .2, .62 + R() * .25));
+        const spot = tryTree(R, s0); if (!spot) continue; woods.push(spot); spots[spot.kind].push(spot);
+        dummy.position.set(spot.x, spot.y, spot.z); dummy.rotation.set(spot.rotX, spot.rotY, spot.rotZ); dummy.scale.set(spot.sx, spot.sy, spot.sz); dummy.updateMatrix(); trees[spot.kind].push(dummy.matrix.clone());
+        tint[spot.kind].push(new THREE.Color().setHSL(spot.hue, spot.sat, spot.lit));
+      }
+      // Extend the understory beyond the original shoreline strip with an independent seed.
+      const random = rng(c + 1234);
+      for (let i=0;i<850;i++) {
+        const s=s0+random()*40, side=random()<.5?-1:1, e=8+random()*53;
+        const x=centre(s)+side*(halfWidth(s)+e);
+        if (noise2(x*.26,s*.24)<.45 || Math.abs(e-15-3*Math.sin(s*.11))<1) continue;
+        dummy.position.set(x,ground(x,-s)-.05,-s); dummy.rotation.set(0,random()*6.28,0);
+        dummy.scale.setScalar(.6+random()*1.7); dummy.updateMatrix(); grass.push(dummy.matrix.clone());
       }
       for (let i = 0; i < 420; i++) {
         const s = s0 + R() * 40, side = R() < .5 ? -1 : 1, hw = halfWidth(s), patch = noise2(s * .13, side * 7 + 20), calm = smooth(205, 222, s) * (1 - smooth(252, 262, s)), b = beach(s, side);
@@ -62,9 +86,12 @@ export class Environment {
       }
       for (let i = 0; i < 230; i++) { const s = s0 + R() * 40, t = (R() * 2 - 1) * halfWidth(s) * .9, x = centre(s) + t, g = ground(x, -s); if (g > -.45 || noise2(s * .3, t * .5 + 60) < .5) continue; const h = Math.min(1.5, (-g - .22) * 1.3); dummy.position.set(x, g - .02, -s); dummy.rotation.set(-.35 - R() * .3, R() * .8 - .4, 0); dummy.scale.set(.9, h * (.6 + R() * .6), .9); dummy.updateMatrix(); weed.push(dummy.matrix.clone()); }
       const ch = { z: -(s0 + 20), near: [] as THREE.Object3D[], far: [] as THREE.Object3D[], small: [] as THREE.Object3D[], weed: null as THREE.Object3D | null };
-      trees.forEach((l, k) => { if (!l.length) return; ch.near.push(inst(geo('spruce' + k), needle, l, true, tint[k])); const f = inst(geo('spruceFar' + k), needle, l, false, tint[k]); ch.far.push(f); inst(geo('trunk'), trunkM, l, false); });
-      if (reeds.length) ch.small.push(inst(geo('reeds'), blade, reeds, true)); if (grass.length) { const m = inst(geo('grass'), blade, grass, false); ch.small.push(m); this.inMirrorOff.push(m); } if (weed.length) { const m = inst(geo('grass'), blade, weed, false); ch.weed = m; this.inMirrorOff.push(m); } this.chunks.push(ch);
+      trees.forEach((l, k) => { if (!l.length) return; ch.near.push(inst(geo('spruce' + k), needle, l, true, tint[k])); const f = inst(distant[k], needle, l, false, tint[k]); ch.far.push(f); const bark = inst(geo('trunk'), trunkM, l, false);
+        bark.userData.z=ch.z; this.barkChunks.push(bark); const meshes = [ch.near[ch.near.length-1] as THREE.InstancedMesh, f, bark];
+        spots[k].forEach((t,index)=>this.stems.set(t,{meshes,index,base:l[index]})); });
+      if (reeds.length) ch.small.push(inst(geo('reeds'), blade, reeds, true)); if (grass.length) { const m = inst(geo('grass'), blade, grass, false); ch.small.push(m); this.batches.push({mesh:m,matrices:grass,range:24}); this.inMirrorOff.push(m); } if (weed.length) { const m = inst(geo('grass'), blade, weed, false); ch.weed = m; this.batches.push({mesh:m,matrices:weed,range:13}); this.inMirrorOff.push(m); } this.chunks.push(ch);
     }
+    this.world.plant(woods);
     this.mist = this.makeMist(R); this.group.add(this.mist);
     // drifting autumn leaves
     const lg = new THREE.BufferGeometry(), P: number[] = [], I: number[] = []; P.push(0, .004, 0); for (let i = 0; i < 10; i++) { const a = i / 10 * 6.283, r = .6 + .4 * Math.cos(a) * Math.cos(a) + (i % 2) * .14; P.push(Math.cos(a) * r * 1.2, .06 * Math.sin(a * 2), Math.sin(a) * r * .75); I.push(0, 1 + (i + 1) % 10, 1 + i); } lg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); lg.setIndex(I); lg.computeVertexNormals();
@@ -83,7 +110,7 @@ export class Environment {
     }) as THREE.MeshStandardMaterial;
   }
   private terrain(tex: Tex) {
-    const off: number[] = []; for (let i = -46; i <= 46; i++) { const u = i / 46; off.push(Math.sign(u) * (Math.abs(u) * 13 + Math.pow(Math.abs(u), 4) * 62)); }
+    const off: number[] = []; for (let i = -120; i <= 120; i++) { const u = i / 120; off.push(Math.sign(u) * (Math.abs(u) * 13 + Math.pow(Math.abs(u), 2) * 62)); }
     const m = new THREE.MeshStandardMaterial({ roughness: .95 }); inject(m, 'ground', s => {
       s.uniforms.grain = { value: tex.grain }; s.uniforms.wv = this.wind; s.uniforms.wn = { value: tex.water };
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;varying vec3 vWN;attribute float beach;varying float vB;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=position;vWN=normal;vB=beach;');
@@ -101,6 +128,15 @@ export class Environment {
       const s0 = -50 + c * 64, rows = 80, pos: number[] = [], be: number[] = [], idx: number[] = [], nor: number[] = [];
       for (let j = 0; j <= rows; j++) for (let i = 0; i < off.length; i++) { const s = s0 + j * .8, x = centre(s) + off[i] * (Math.abs(off[i]) < 13 ? (halfWidth(s) + 3) / 11 : 1 + ((halfWidth(s) + 3) / 11 - 1) * 13 / Math.abs(off[i])), z = -s, e = .25; pos.push(x, ground(x, z), z); be.push(beach(s, off[i])); const nx = ground(x - e, z) - ground(x + e, z), nz = ground(x, z - e) - ground(x, z + e), l = Math.hypot(nx, 2 * e, nz); nor.push(nx / l, 2 * e / l, nz / l); if (i < off.length - 1 && j < rows) { const a = j * off.length + i; idx.push(a, a + 1, a + off.length, a + 1, a + off.length + 1, a + off.length); } }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('beach', new THREE.Float32BufferAttribute(be, 1)); g.setIndex(idx); const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; this.group.add(mesh);
+      const coarse:number[]=[];
+      for(let j=0;j<rows;j+=4)for(let i=0;i<off.length-1;i+=4){
+        const a=j*off.length+i,b=a+4*off.length;
+        if(j===0)for(let h=0;h<4;h++)coarse.push(a+h,a+h+1,b);
+        else coarse.push(a,a+4,b);
+        if(j===rows-4)for(let h=0;h<4;h++)coarse.push(a+4,b+h+1,b+h);
+        else coarse.push(a+4,b+4,b);
+      }
+      this.terrainTiles.push({mesh,z:-s0-32,full:g.index!,coarse:new THREE.Uint16BufferAttribute(coarse,1)});
     }
   }
   private makeMist(R: () => number) {
@@ -110,12 +146,35 @@ export class Environment {
   }
   /** The water mirror uses the light version of every tree. */
   mirror(on: boolean) { for (const c of this.chunks) if (c.near.length) { if (on) { c.near[0].userData.v = c.near[0].visible; c.near[0].userData.f = c.far[0].visible; } const v = on ? false : c.near[0].userData.v, f = on ? v || c.near[0].userData.v || c.near[0].userData.f : c.near[0].userData.f; c.near.forEach(o => o.visible = v); c.far.forEach(o => o.visible = f); } }
-  setQuality(q: Quality) { for (const c of this.chunks) for (const o of c.small) { const i = o as THREE.InstancedMesh; i.userData.n ??= i.count; i.count = Math.ceil(i.userData.n * PRESET[q].grass); } }
+  setQuality(q: Quality) { this.lastCell=""; for (const c of this.chunks) for (const o of c.small) { const i = o as THREE.InstancedMesh; i.userData.n ??= i.count; i.count = Math.ceil(i.userData.n * PRESET[q].grass); } }
   update(cam: THREE.Vector3, dt: number, q: Quality) {
     this.wind.value += dt; const w = this.world;
-    for (const c of this.chunks) { const d = Math.abs(c.z - cam.z), n = d < PRESET[q].treeNear, behind = c.z - cam.z > 34; c.near.forEach(o => o.visible = n && !behind); c.far.forEach(o => o.visible = !n && !behind); c.small.forEach(o => o.visible = d < 95 && !behind); if (c.weed) c.weed.visible = d < 42 && !behind; }
-    w.logs.forEach((l, i) => { const m = this.logMeshes[i]; m.position.set(l.x, .015 + Math.sin(w.time * 1.3 + i * 2) * .012, l.z); m.rotation.set(Math.sin(w.time * .7 + i) * .09, l.yaw, Math.sin(w.time * 1.1 + i) * .012); });
+    const cell=[Math.floor(cam.x/3),Math.floor(cam.z/3),q].join('/');
+    if(this.lastCell!==cell){
+      this.lastCell=cell;
+      const scale=q==='low'?.55:q==='medium'?.8:1;
+      for(const {mesh,matrices,range} of this.batches){
+        let n=0;
+        for(const m of matrices){
+          const dx=m.elements[12]-cam.x,dz=m.elements[14]-cam.z;
+          if(dx*dx+dz*dz<(range*scale)**2)mesh.setMatrixAt(n++,m);
+        }
+        mesh.count=n;mesh.instanceMatrix.needsUpdate=true;
+      }
+    }
+    const reach=q==='low'?83:q==='medium'?136:172;
+    this.activeTiles=0;
+    for(const {mesh,z,full,coarse} of this.terrainTiles){
+      const d=Math.abs(z-cam.z);
+      if(mesh.visible&&d>=reach+45)mesh.geometry.dispose();
+      mesh.visible=d<reach+45;
+      if(mesh.visible)this.activeTiles++;
+      mesh.geometry.setIndex(d<45?full:coarse);
+    }
+    for(const m of this.barkChunks)m.visible=Math.abs(m.userData.z-cam.z)<reach;
+    for (const c of this.chunks) { const d = Math.abs(c.z - cam.z), n = q!=='low' && d < PRESET[q].treeNear, behind = d>reach || (!w.roam && c.z - cam.z > 34); c.near.forEach(o => o.visible = n && !behind); c.far.forEach(o => o.visible = !n && !behind); c.small.forEach(o => o.visible = d < (q==="low"?35:55) && !behind); if (c.weed) c.weed.visible = d < 42 && !behind; }
+    w.logs.forEach((l, i) => { const m = this.logMeshes[i]; m.position.set(l.x, w.waterRise(l.x,l.z)+.015 + Math.sin(w.time * 1.3 + i * 2) * .012, l.z); m.rotation.set(Math.sin(w.time * .7 + i) * .09, l.yaw, Math.sin(w.time * 1.1 + i) * .012); });
     for (const s of this.mist.children as THREE.Sprite[]) { const d = cam.distanceTo(s.position); s.material.opacity = .42 * smooth(9, 26, d) * (1 - smooth(110, 150, d)) * (cam.z > s.position.z ? 1 : 0); s.position.x = s.userData.x + Math.sin(this.wind.value * .06 + s.position.z) * 1.5; }
-    const D = new THREE.Object3D(); this.leafData.forEach((l, i) => { l.z -= dt * .42; const base = cam.z + 6; let z = l.z; while (z > base) z -= 60; while (z < base - 60) z += 60; l.z = z; const s = -z, x = centre(s) + l.x * halfWidth(s) * .8 + Math.sin(this.wind.value * .3 + i) * .15; D.position.set(x, .008, z); D.rotation.set(0, l.r + this.wind.value * .12 * (i % 2 ? 1 : -1), 0); D.scale.setScalar(ground(x, z) < -.05 ? l.sp : 0); D.updateMatrix(); this.leaves.setMatrixAt(i, D.matrix); }); this.leaves.instanceMatrix.needsUpdate = true;
+    const D = new THREE.Object3D(); this.leafData.forEach((l, i) => { l.z -= dt * .42; const base = cam.z + 6; let z = l.z; while (z > base) z -= 60; while (z < base - 60) z += 60; l.z = z; const s = -z, x = centre(s) + l.x * halfWidth(s) * .8 + Math.sin(this.wind.value * .3 + i) * .15; D.position.set(x, .008+w.waterRise(x,z), z); D.rotation.set(0, l.r + this.wind.value * .12 * (i % 2 ? 1 : -1), 0); D.scale.setScalar(ground(x, z) < -.05 ? l.sp : 0); D.updateMatrix(); this.leaves.setMatrixAt(i, D.matrix); }); this.leaves.instanceMatrix.needsUpdate = true;
   }
 }

@@ -13,7 +13,7 @@ class Ripples {
   constructor(private n: number) {
     const o = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, magFilter: THREE.LinearFilter, minFilter: THREE.LinearFilter } as const;
     this.a = new THREE.WebGLRenderTarget(n, n, o); this.b = new THREE.WebGLRenderTarget(n, n, o);
-    this.mat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { t: { value: null }, px: { value: 1 / n }, shift: { value: new THREE.Vector2() }, src: { value: Array.from({ length: 7 }, () => new THREE.Vector4()) } },
+    this.mat = new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { t: { value: null }, px: { value: 1 / n }, shift: { value: new THREE.Vector2() }, src: { value: Array.from({ length: 7 }, () => new THREE.Vector4(0,0,.1,0)) } },
       vertexShader: `varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}`,
       fragmentShader: `varying vec2 u;uniform sampler2D t;uniform float px;uniform vec2 shift;uniform vec4 src[7];
 void main(){vec2 p=u+shift;vec2 h=texture2D(t,p).xy;float s=texture2D(t,p+vec2(px,0)).x+texture2D(t,p-vec2(px,0)).x+texture2D(t,p+vec2(0,px)).x+texture2D(t,p-vec2(0,px)).x;
@@ -23,16 +23,31 @@ void main(){vec2 p=u+shift;vec2 h=texture2D(t,p).xy;float s=texture2D(t,p+vec2(p
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat); this.quad.frustumCulled = false; this.scene.add(this.quad);
   }
   update(r: THREE.WebGLRenderer, w: World, dt: number, rivals: World[]) {
-    const f = current(w.x, w.z, w.rocks), px = SPAN / this.n; this.drift.x += f.x * dt; this.drift.y += f.z * dt;
+    const f = w.flowAt(w.x, w.z), px = SPAN / this.n; this.drift.x += f.x * dt; this.drift.y += f.z * dt;
     const cx = Math.round((w.x - this.drift.x) / px), cy = Math.round((w.z - this.drift.y) / px), first = Math.abs(cx - this.cell.x) > this.n;
     this.acc = Math.min(this.acc + dt, 1 / 20); const u = this.mat.uniforms; let shift = new THREE.Vector2(first ? 9 : (cx - this.cell.x) / this.n, first ? 9 : (cy - this.cell.y) / this.n), n = 0;
     if (this.acc < 1 / 60) return; this.cell.set(cx, cy); this.center.set(cx * px + this.drift.x, cy * px + this.drift.y);
     const old = r.getRenderTarget();
     while (this.acc >= 1 / 60) {
-      this.acc -= 1 / 60; const swim = w.mode === 'swim' || ground(w.x, w.z) < -.03 ? clampK(1 + (w.y + .08) * 4) : 0, sx = Math.sin(w.yaw), sz = -Math.cos(w.yaw), v = Math.abs(w.rel), S = u.src.value as THREE.Vector4[];
+      this.acc -= 1 / 60; const swim = w.mode === 'swim' || ground(w.x, w.z) < -.03 ? clampK(1 + (w.y - w.waterRise(w.x,w.z) + .08) * 4) : 0, sx = Math.sin(w.yaw), sz = -Math.cos(w.yaw), v = Math.abs(w.rel), S = u.src.value as THREE.Vector4[];
       const put = (i: number, fwd: number, side: number, rad: number, amp: number) => S[i].set(w.x + sx * fwd - sz * side - this.center.x, w.z + sz * fwd + sx * side - this.center.y, rad, amp * swim);
-      put(0, .36, 0, .10, .0040 * v + .0012 * Math.sin(w.time * 7)); put(1, -.18, 0, .20, -.0030 * v); const L = Math.sin(w.phase) > 0 ? 1 : -1; put(2, -.42, L * .13, .07, .009 * w.stroke * w.effort * Math.sin(w.time * 31)); if (w.bump > .05) put(3, 0, 0, .25, w.bump * .02 * Math.sin(w.time * 25)); else put(3, -.62, 0, .085, -.0085 * Math.max(0, -Math.cos(w.phase)) * (.3 + w.effort) * (w.mode === 'swim' ? 1 : 0));
+      put(0, .36, 0, .10, .0040 * v + .0012 * Math.sin(w.time * 7)); put(1, -.18, 0, .20, -.0030 * v); const L = Math.sin(w.phase) > 0 ? 1 : -1; put(2, -.42, L * .13, .07, .009 * w.stroke * w.effort * Math.sin(w.time * 31)); if (w.bump > .05) put(3, 0, 0, .25, w.bump * .02 * Math.sin(w.time * 25)); else if(w.roam)put(3,-.67,0,.115,-.018*w.effort*Math.pow(Math.max(0,Math.sin(w.phase)),12)); else put(3, -.62, 0, .085, -.0085 * Math.max(0, -Math.cos(w.phase)) * (.3 + w.effort) * (w.mode === 'swim' ? 1 : 0));
       for (let i = 0; i < 3; i++) { const o = rivals[i]; if (o) S[4 + i].set(o.x + Math.sin(o.yaw) * .2 - this.center.x, o.z - Math.cos(o.yaw) * .2 - this.center.y, .14, o.mode === 'swim' ? .0042 * Math.abs(o.rel) * clampK(1 + (o.y + .08) * 4) : 0); else S[4 + i].w = 0; }
+      // Reuse idle swimmer slots for the moving ends of nearby driftwood.
+      let slot = 4 + rivals.length;
+      for (const list of [w.branches, w.logs]) for (const piece of list) {
+        if (slot >= S.length) break;
+        if ('afloat' in piece && (!piece.afloat || piece.anchored)) continue;
+        const x = piece.x - this.center.x, z = piece.z - this.center.y;
+        if (Math.abs(x)>5 || Math.abs(z)>5) continue;
+        const strength = Math.min(1, Math.hypot(piece.vx, piece.vz) + Math.abs(piece.w)*.4);
+        for (const sign of [-1,1]) {
+          if (slot >= S.length) break;
+          const arm = sign * piece.len * .39;
+          S[slot++].set(x + Math.cos(piece.yaw)*arm, z - Math.sin(piece.yaw)*arm, .075 + piece.r*.4,
+            strength * .004 * Math.sin(w.time * 8 + sign));
+        }
+      }
       u.t.value = this.a.texture; u.shift.value.copy(n++ ? new THREE.Vector2() : shift); r.setRenderTarget(this.b); r.render(this.scene, this.cam); [this.a, this.b] = [this.b, this.a];
     }
     r.setRenderTarget(old);
@@ -42,19 +57,23 @@ void main(){vec2 p=u+shift;vec2 h=texture2D(t,p).xy;float s=texture2D(t,p+vec2(p
 
 export class Water {
   mesh; mat; ripples!: Ripples; private rt: THREE.WebGLRenderTarget | null = null; private vcam = new THREE.PerspectiveCamera(); private scale = 0;
+  private lastDams: World['dams'] = [];
+  private baseDepth: number[];
+  private baseFlow: number[];
   private plane = [new THREE.Plane(new THREE.Vector3(0, 1, 0), .02)];
   constructor(tex: { water: THREE.Texture; grain: THREE.Texture }, env: THREE.Texture | null, private rocks: Obstacle[]) {
-    const cols = 40, S0 = -50, S1 = 500, ds = 1.25, rows = Math.round((S1 - S0) / ds), pos: number[] = [], flow: number[] = [], dep: number[] = [], idx: number[] = [];
+    const cols = 40, S0 = -50, S1 = 530, ds = 1.25, rows = Math.round((S1 - S0) / ds), pos: number[] = [], flow: number[] = [], dep: number[] = [], idx: number[] = [];
     for (let j = 0; j <= rows; j++) for (let i = 0; i <= cols; i++) {
       const s = S0 + j * ds, u = (i / cols) * 2 - 1, x = centre(s) + Math.sign(u) * Math.pow(Math.abs(u), .85) * (halfWidth(s) + 1.1), f = current(x, -s, rocks);
       pos.push(x, 0, -s); flow.push(f.x, f.z); dep.push(-ground(x, -s)); if (i < cols && j < rows) { const a = j * (cols + 1) + i; idx.push(a, a + 1, a + cols + 1, a + 1, a + cols + 2, a + cols + 1); }
     }
+    this.baseDepth = dep; this.baseFlow = flow;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('flow', new THREE.Float32BufferAttribute(flow, 2)); g.setAttribute('dep', new THREE.Float32BufferAttribute(dep, 1)); g.setIndex(idx);
     this.mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, transparent: true, premultipliedAlpha: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: { time: { value: 0 }, nrm: { value: tex.water }, grain: { value: tex.grain }, refl: { value: null }, reflM: { value: new THREE.Matrix4() }, useRefl: { value: 0 }, rip: { value: null }, ripC: { value: new THREE.Vector2() }, ripPx: { value: 1 / 256 }, rocks: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 999, 0, 0)) }, bv: { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, 999, 0, -1)) }, by: { value: [0, 0, 0, 0] }, under: { value: 0 } },
+      uniforms: { wild: { value:0 }, time: { value: 0 }, nrm: { value: tex.water }, grain: { value: tex.grain }, refl: { value: null }, reflM: { value: new THREE.Matrix4() }, useRefl: { value: 0 }, rip: { value: null }, ripC: { value: new THREE.Vector2() }, ripPx: { value: 1 / 256 }, rocks: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 999, 0, 0)) }, bv: { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, 999, 0, -1)) }, by: { value: [0, 0, 0, 0] }, under: { value: 0 } },
       vertexShader: `attribute vec2 flow;attribute float dep;varying vec3 w;varying vec2 fl;varying float dp;uniform sampler2D rip;uniform vec2 ripC;
 void main(){w=position;fl=flow;dp=dep;gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);}`,
-      fragmentShader: `varying vec3 w;varying vec2 fl;varying float dp;uniform float time,useRefl,ripPx,under;uniform float by[4];uniform sampler2D nrm,grain,refl,rip;uniform mat4 reflM;uniform vec2 ripC;uniform vec4 rocks[12];uniform vec4 bv[4];${GLSL_SUN}${GLSL_UNDER}
+      fragmentShader: `varying vec3 w;varying vec2 fl;varying float dp;uniform float wild,time,useRefl,ripPx,under;uniform float by[4];uniform sampler2D nrm,grain,refl,rip;uniform mat4 reflM;uniform vec2 ripC;uniform vec4 rocks[12];uniform vec4 bv[4];${GLSL_SUN}${GLSL_UNDER}
 float hitE(vec3 o,vec3 d,vec3 c,vec3 r){o=(o-c)/r;d/=r;float A=dot(d,d),B=dot(o,d),C=dot(o,o)-1.;if(C<0.)return 0.;float D=B*B-A*C;if(D<0.)return 99.;float t=(-B-sqrt(D))/A;return t<0.?99.:t;}
 vec2 N(vec2 p,float k){return texture2D(nrm,p*k).rg*2.-1.;}
 vec2 flowN(vec2 p,vec2 f,float k,float sp){float a=fract(time*sp),b=fract(a+.5);vec2 n1=N(p-f*(a-.5)/sp,k),n2=N(p-f*(b-.5)/sp+vec2(.37,.71)/k,k);return mix(n1,n2,abs(a*2.-1.));}
@@ -75,9 +94,18 @@ void main(){
  float bodyT=99.,cont=0.;vec3 rd=refract(-V,vec3(0.,1.,0.),.752);
  for(int i=0;i<4;i++){vec4 b=bv[i];if(b.w<0.)continue;vec2 q=w.xz-b.xy;if(dot(q,q)>9.)continue;vec2 fd=vec2(sin(b.z),-cos(b.z)),rt=vec2(-fd.y,fd.x);
   float lx=dot(q,rt),lz=-dot(q,fd),up=smoothstep(-.09,-.015,by[i]);vec3 o=vec3(lx,-by[i],lz),dl=vec3(dot(rd.xz,rt),rd.y,-dot(rd.xz,fd));
-  bodyT=min(bodyT,min(hitE(o,dl,vec3(0.,-.035,.10),vec3(.178,.150,.34)),hitE(o,dl,vec3(0.,.02,-.30),vec3(.10,.11,.21))));
-  float e=(length(vec2(lx/.176,(lz-.07)/.40))-1.)*.176,wob=(bub-.5)*.035;float c=exp(-max(e+wob*.5,0.)*24.)*up;cont=max(cont,c);
-  n+=-normalize(rt*lx/.031-fd*(lz-.07)/.16+1e-4)*exp(-max(e,0.)*42.)*.42*up;
+  if(wild<.5)bodyT=min(bodyT,min(hitE(o,dl,vec3(0.,-.035,.10),vec3(.178,.150,.34)),hitE(o,dl,vec3(0.,.02,-.30),vec3(.10,.11,.21))));
+  if(wild>.5){
+    float size=i==0?1.:.55;
+    // A soft transmission mask follows the submerged haunch and narrow tail root.
+    vec2 hq=vec2(lx,lz)/size;
+    float rump=length((hq-vec2(0.,.20))/vec2(.170,.225));
+    float stem=length((hq-vec2(0.,.383))/vec2(.064,.138));
+    float cover=1.-smoothstep(.64,1.14,min(rump,stem));
+    bodyT=min(bodyT,mix(2.8,.115,pow(cover,.32)*up));
+  }
+  float radius=mix(.176,i==0?.122:.073,wild);float e=(length(vec2(lx/radius,(lz-.07+.11*wild)/mix(.40,i==0?.30:.16,wild)))-1.)*radius,wob=(bub-.5)*.035;float c=exp(-max(e+wob*.5,0.)*24.)*up;cont=max(cont,c);
+  n+=-normalize(rt*lx/.031-fd*(lz-.07)/.16+1e-4)*exp(-max(e,0.)*42.)*mix(.42,.16,wild)*up;
   float line=smoothstep(.030,.004,abs(e-.012+wob))*up;foam+=line*(.10+.55*b.w)*smoothstep(.42,.70,bub);
   float back=lz-.35;foam+=smoothstep(0.,.25,back)*exp(-back*.9)*exp(-pow(lx/(.10+back*.09),2.))*.42*b.w*up*smoothstep(.35,.9,back+bub*.5);}
  foam+=smoothstep(.006,.045,hR)*.35*max(bv[0].w,0.);
@@ -111,8 +139,26 @@ void main(){
   configure(scale: number, ripple: number) { this.scale = scale; this.ripples?.dispose(); this.ripples = new Ripples(ripple); this.mat.uniforms.ripPx.value = 1 / ripple; this.mat.uniforms.useRefl.value = scale ? 1 : 0; this.rt?.dispose(); this.rt = null; }
 
   update(r: THREE.WebGLRenderer, scene: THREE.Scene, cam: THREE.PerspectiveCamera, w: World, rivals: World[], under: boolean, dt: number, hide: THREE.Object3D[], mirror: (on: boolean) => void) {
-    const u = this.mat.uniforms; u.time.value += dt; this.ripples.update(r, w, dt, rivals); u.under.value = under ? 1 : 0; u.rip.value = this.ripples.a.texture; u.ripC.value.copy(this.ripples.center);
-    [w, ...rivals].forEach((o, i) => { (u.bv.value as THREE.Vector4[])[i].set(o.x, o.z, o.yaw, o.mode === 'swim' ? clamp(o.rel / 1.7, 0, 1.5) : -1); u.by.value[i] = o.y; }); for (let i = rivals.length + 1; i < 4; i++) (u.bv.value as THREE.Vector4[])[i].w = -1;
+    // The branch graph is replaced only on topology changes. Recompute just
+    // the old and new pooling areas, keeping shader and physics in agreement.
+    if (w.dams !== this.lastDams) {
+      const changed = [...this.lastDams, ...w.dams];
+      this.lastDams = w.dams;
+      if (changed.length) {
+        const { position, flow, dep } = this.mesh.geometry.attributes;
+        for (let i=0; i<position.count; i++) {
+          const x = position.getX(i), z = position.getZ(i);
+          if (!changed.some(d => Math.abs(z-d.z) <= 10 && Math.abs(x-d.x) <= 4)) continue;
+          const level = w.waterRise(x,z), f = w.dams.length ? w.flowAt(x,z) : null;
+          position.setY(i,level);
+          dep.setX(i,this.baseDepth[i]+level);
+          flow.setXY(i,f?.x ?? this.baseFlow[i*2],f?.z ?? this.baseFlow[i*2+1]);
+        }
+        position.needsUpdate = dep.needsUpdate = flow.needsUpdate = true;
+      }
+    }
+    const u = this.mat.uniforms; u.wild.value=w.roam?1:0;u.time.value += dt; this.ripples.update(r, w, dt, rivals); u.under.value = under ? 1 : 0; u.rip.value = this.ripples.a.texture; u.ripC.value.copy(this.ripples.center);
+    [w, ...rivals].forEach((o, i) => { (u.bv.value as THREE.Vector4[])[i].set(o.x, o.z, o.yaw, o.mode === 'swim' ? clamp(o.rel / 1.7, 0, 1.5) : -1); u.by.value[i] = o.y - w.waterRise(o.x,o.z); }); for (let i = rivals.length + 1; i < 4; i++) (u.bv.value as THREE.Vector4[])[i].w = -1;
     const near = [...this.rocks].filter(o => -o.z > w.s - 6).sort((a, b) => a.z === b.z ? 0 : b.z - a.z).slice(0, 12); (u.rocks.value as THREE.Vector4[]).forEach((v, i) => near[i] ? v.set(near[i].x, near[i].z, near[i].r * .9, current(near[i].x, near[i].z + near[i].r + .3).speed) : v.set(0, 999, 0, 0));
     if (!this.scale || under) return;
     const size = r.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(this.scale).floor();

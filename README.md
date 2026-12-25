@@ -46,3 +46,16 @@ Textures, sky, sound and music are all generated in code, so there are no third-
 - Diving, left out of the first version in the design, is now in.
 - A small custom collision system replaces Rapier, which this prototype did not need.
 - Sound, menus, scoring and Free Swim came in earlier than planned.
+
+## Exploring Free Swim
+
+Head toward the right bank just beyond the start. There is loose wood around 4–9 m and a lodge at 13 m. Steer with A/D, hold W to leave the water and walk, and hold Space while walking to hurry. On touchscreens, push the stick up to move. Tap the action shown near the animal or use E.
+
+- Tap **E** to pick up or lay wood. A bigger branch drags. A small branch stays in the mouth while swimming. Place three pieces against each other at a rock or shallow bank to start a dam.
+- Hold **E** next to a young spruce until the cut finishes. Collect the two pieces once the stem settles. Mature trees stay standing.
+- Approach a kit slowly with an empty mouth. Press **E** to guide it and again to let it return.
+- Tap the chart to zoom. **N** or **Map** hides or reveals it. Gold squares mark young trees, ochre strokes indicate wood, blue dots mark discovered lodges, cream dots show kits and orange dots show dams. The arrow points along your heading. Downstream is up.
+- **R** returns to the entrance with your changes intact. Free Swim saves automatically in this browser. Keep the same URL or file path. Browser storage for local files varies, so use a stable local server for long-term saves.
+- **F3** toggles profiling, contact rings, section boundaries, grip and rig guides. The URL fragment `#perf` enables profiling at startup.
+
+See [the wildlife rig](docs/animal.md), [wood and water physics](docs/wood.md), [family behavior](docs/habitat.md) and [rendering, tests and scope](docs/valley.md).
