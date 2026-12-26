@@ -16,7 +16,7 @@ export class World {
   mode: Mode = 'swim'; phase = 0; effort = 0; stroke = 0; rel = 0; time = 0;
   bumps = 0; passed = 0; streak = 0; score = 0; finished = false; free = false; bump = 0; stuck = 0; safe = 0;
   /** Free swim only. Opens the forest, the branches, and the corner map. Races stay on the water. */
-  gnawing = false; dams: Dam[] = [];
+  inside=false; gnawing = false; dams: Dam[] = [];
   roam = false; branches: Branch[] = []; carry: Carry | null = null;
   trees: TreeSpot[] = []; treeBins = new Map<number, TreeSpot[]>();
   events: { type: string; power: number }[] = [];

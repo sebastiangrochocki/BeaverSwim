@@ -36,7 +36,7 @@ async function boot() {
   let world = new World(SEED), input = { effort: 0, steer: 0, dash: false, dive: false }, state: 'menu' | 'play' | 'pause' | 'end' = 'menu';
   await loadWildlife();
   const water = new Water(tex, null, world.rocks), env = new Environment(geo, tex, world), beaver = new Beaver(geo, node, tex), rig = new CameraRig(), sound = new Sound(); const fx = new Particles(), lens = new Lens(tex.grain); scene.add(water.mesh, env.group, beaver.root, fx.points, fx.motes);
-  const carry=new CarryView(geo('log0'),beaver.mouth), habitat=new Habitat(scene,geo,node,tex,world), roam=new Roam(world,env,habitat);
+  const carry=new CarryView(geo('log0'),beaver.mouth), habitat=new Habitat(scene,geo,node,tex,world,beaver), roam=new Roam(world,env,habitat,tex.grain,new Beaver(geo,node,tex));
   scene.add(carry.group);
   const foes = RIVALS.map(r => { const b = new Beaver(geo, node, tex, { hat: r.hat, fur: r.fur }); b.root.visible = false; scene.add(b.root); return b; });
   const logs0 = world.logs.map(l => ({ ...l }));
@@ -82,25 +82,40 @@ async function boot() {
       if (state === 'menu') { input.dive = input.dash = false; input.effort = .22; input.steer = clamp((centre(world.s + 5) - world.x) * .12 - world.yaw * .8, -1, 1); if (world.s > 30) Object.assign(world, new World(SEED, world)), prev = snap(), rig.snap(); } else if (state === 'end') { input.dive = input.dash = false; input.effort = .3; input.steer = clamp((centre(world.s + 5) - world.x) * .12 - world.yaw * .8, -1, 1); } else read(dt);
       acc = Math.min(acc + dt, .1); while (acc >= DT) { prev = snap(); race?.rivals.forEach((r, i) => { prevF[i] = snapOf(r); }); acc -= DT;
         if (count > 0) { count -= DT; for (const w of [world, ...(race?.rivals ?? [])]) { w.time += DT; w.phase += DT * .9; w.effort = .1; } const n = Math.ceil(count - .6); if (n !== beeped) { beeped = n; if (n >= 0) sound.beep(n === 0); $('count').textContent = n > 0 ? String(n) : 'Swim!'; } $('count').style.opacity = String(clamp(count * 2, 0, 1)); if (count > .6) { input.dash = false; continue; } }
-        if(world.roam)roam.step(input);else world.step(input); input.dash = false; if (race) { race.step(); race.rivals.forEach(r => { const near = Math.hypot(r.x - world.x, r.z - world.z); for (const e of r.events) { if (near < 7) { sound.event(e.type, e.power * .4 * (1 - near / 7)); drops(r, e.type, .7); } } r.events.length = 0; }); }
+        if(world.roam){
+          const inside=world.inside;roam.step(input);
+          if(inside!==world.inside){prev=snap();rig.snap();$('fade').animate([{opacity:1},{opacity:0}],550)}
+        }else world.step(input); input.dash = false; if (race) { race.step(); race.rivals.forEach(r => { const near = Math.hypot(r.x - world.x, r.z - world.z); for (const e of r.events) { if (near < 7) { sound.event(e.type, e.power * .4 * (1 - near / 7)); drops(r, e.type, .7); } } r.events.length = 0; }); }
         for (const w of race ? [world, ...race.rivals] : [world]) if (w.under && Math.abs(w.z - world.z) < 6 && Math.random() < .16 + w.rel * .10) { const f = Math.random() < .3 ? .5 : -.1 - Math.random() * .4, sx = Math.sin(w.yaw), sz = -Math.cos(w.yaw), o = (Math.random() - .5) * .26; fx.emit(w.x + sx * f - sz * o, w.y + .05 + Math.random() * .08, w.z + sz * f + sx * o, w.vx * .5, .1, w.vz * .5, .005 + Math.random() * Math.random() * .022, 3, true); }
         if (world.dash > 0 && !world.under && Math.random() < .7) fx.splash(world.x - Math.sin(world.yaw) * .35, world.z + Math.cos(world.yaw) * .35, world.vx * .35, world.vz * .35, 2, .9);
-        for (const e of world.events) { drops(world, e.type, 1); if (state !== 'menu') sound.event(e.type, e.power); if(e.type==='gnaw')for(let j=0;j<5;j++)fx.emit(world.x+.44*Math.sin(world.yaw),world.y+.13,world.z-.44*Math.cos(world.yaw),(Math.random()-.5)*1.6,.3+Math.random(),(Math.random()-.5)*1.6,.012+Math.random()*.018,.55); if (e.type === 'rescue') { prev = snap(); rig.snap(); $('fade').animate([{ opacity: 1 }, { opacity: 0 }], 900); } if (e.type === 'finish' && kind !== 'free' && state === 'play') finish(); } world.events.length = 0; }
+        for (const e of world.events) { drops(world, e.type, 1); if (state !== 'menu') sound.event(e.type, e.power); if (e.type === 'rescue') { prev = snap(); rig.snap(); $('fade').animate([{ opacity: 1 }, { opacity: 0 }], 900); } if (e.type === 'finish' && kind !== 'free' && state === 'play') finish(); } world.events.length = 0; }
       if (!world.roam && world.s > 455) { world.finished = true; begin(kind); }
     }
     const a = acc / DT, L = (p: number, n: number) => p + (n - p) * a; pos.set(L(prev.x, world.x), L(prev.y, world.y), L(prev.z, world.z)); const yaw = L(prev.yaw, world.yaw), vd = state === 'pause' ? 0 : dt;
     beaver.update(world, pos, yaw, Math.max(vd, .0001), input.steer); foes.forEach((f, i) => { const r = race?.rivals[i]; if (!r) return; const o = prevF[i]; fpos.set(L(o.x, r.x), L(o.y, r.y), L(o.z, r.z)); const far = rig.cam.position.distanceTo(fpos), S = PRESET[q].shells; f.root.visible = far < 70 && (fpos.z < rig.cam.position.z + 2 || Math.abs(rig.orbit) > .8); if (f.root.visible) { f.setLayers(Math.max(3, Math.round(S * (far < 3 ? .75 : far < 7 ? .5 : .22)))); f.update(r, fpos, L(o.yaw, r.yaw), Math.max(vd, .0001), clamp(r.yawRate, -1, 1)); } });
-    rig.update(pos, yaw, world.yawRate, Math.abs(world.rel), Math.max(vd, .0001), world.under || (world.diving && world.y < -.1),world.roam,world.gnawing); carry.update(world,world.time);roam.update(vd,frames,rig.cam);const under = rig.under; scene.fog = under ? murkFog : airFog; murkFog.density = 1 + (murkT += vd); sound.submerge(under);
-    fx.update(vd, rig.cam.position, under, renderer.domElement.height / (2 * Math.tan(rig.cam.fov * Math.PI / 360))); menuK += ((state === 'menu' || state === 'end' ? 1 : 0) - menuK) * (state === 'menu' && frames < 3 ? 1 : 1 - Math.exp(-dt * 2.2)); if (menuK > .002) { const wide = innerWidth > 860 && innerWidth > innerHeight * 1.1; rig.cam.setViewOffset(innerWidth, innerHeight, wide ? -innerWidth * .2 * menuK : 0, wide ? 0 : -innerHeight * .22 * menuK, innerWidth, innerHeight); } else if (rig.cam.view) rig.cam.clearViewOffset(); env.update(rig.cam.position, vd, q); sky.position.copy(rig.cam.position);
+    rig.update(pos, yaw, world.yawRate, Math.abs(world.rel), Math.max(vd, .0001), world.under || (world.diving && world.y < -.1),world.roam,world.gnawing,world.roam&&world.mode==="walk",habitat.carrying); carry.update(world,world.time);roam.update(vd,frames,rig.cam);const under = !world.inside&&rig.under; scene.fog = under ? murkFog : airFog; murkFog.density = 1 + (murkT += vd); sound.submerge(under);
+    fx.update(vd, rig.cam.position, under, renderer.domElement.height / (2 * Math.tan(rig.cam.fov * Math.PI / 360))); menuK += ((state === 'menu' || state === 'end' ? 1 : 0) - menuK) * (state === 'menu' && frames < 3 ? 1 : 1 - Math.exp(-dt * 2.2)); if (menuK > .002) { const wide = innerWidth > 860 && innerWidth > innerHeight * 1.1; rig.cam.setViewOffset(innerWidth, innerHeight, wide ? -innerWidth * .2 * menuK : 0, wide ? 0 : -innerHeight * .22 * menuK, innerWidth, innerHeight); } else if (rig.cam.view) rig.cam.clearViewOffset(); env.update(rig.cam.position, vd, q, beaver.cradle); sky.position.copy(rig.cam.position);
+    if(world.roam){
+      fill.position.subVectors(rig.cam.position,pos).normalize();
+      fill.position.y+=.32;
+      fill.color.setRGB(.96,.87,.78);fill.intensity=1.02+.72*beaver.cradle;
+    }else{
+      fill.position.set(-.5,1.1,1);
+      fill.color.setRGB(.62,.72,.95);fill.intensity=.85;
+    }
     const tx = 38 / PRESET[q].shadow, sx = Math.round(pos.x / tx) * tx, sz = Math.round((pos.z - 9) / tx) * tx; sun.target.position.set(sx, 0, sz); sun.position.set(sx, 0, sz).addScaledVector(SUN, 45);
     sound.update(vd, world.mode==="walk"?0:world.flowAt(world.x,world.z).speed, world.mode==="walk"?0:Math.abs(world.rel));
-    if (hintT > 0 && state === 'play') { hintT -= dt; $('hint').style.opacity = String(clamp(hintT, 0, 1)); }
+    if(world.roam&&state==='play'){
+      const near=!world.inside&&roam.lodge.nearby()>=0&&!world.under&&!world.carry&&!habitat.carrying;
+      $('hint').textContent=near?(touch?'Dive beside the lodge to enter':'Hold Shift beside the lodge to dive in'):world.inside?'Family lodge':(touch?'Tap a nearby action · Hold to gnaw':'W to walk · E to interact · Hold E at a gold-marked tree');
+      $('hint').style.opacity=near||world.inside?'1':String(clamp(hintT,0,1));hintT-=dt;
+    }else if (hintT > 0 && state === 'play') { hintT -= dt; $('hint').style.opacity = String(clamp(hintT, 0, 1)); }
     if (frames++ % 6 === 0) {
       $('dashT').textContent=world.roam&&world.mode==='walk'?(touch?'Walk':'Hold Space to hurry'):(touch?'Dash':'Space to dash');
-      $('dash').hidden=world.roam&&(!!world.carry||touch&&world.mode==='walk');
+      $('dash').hidden=world.roam&&(world.inside||!!world.carry||touch&&world.mode==='walk');
       if(touch)$('dive').hidden=world.roam&&(world.mode==='walk'||!!world.carry); $('dist').textContent = `${Math.max(0, Math.floor(world.s))} m`; $('score').textContent = `${Math.floor(world.score)} points`; if (race) { $('place').textContent = `${ORD[race.place]} of 4`; $('clock').textContent = mmss(world.clock); if (state === 'end') podium(); } }
     $('fill').style.transform = `scaleX(${world.dash > 0 ? world.dash / 1.1 : world.energy})`; $('dash').classList.toggle('ready', world.energy >= 1 && world.dash <= 0);
-    if (!draw) return; stats?.draw(world,beaver.mouth,!!perf);renderer.info.reset(); env.mist.visible = !under; water.update(renderer, scene, rig.cam, world, race?.rivals ?? habitat.swimmers, under, vd, [env.mist, ...env.inMirrorOff], on => { env.mirror(on); beaver.mirror(on); foes.forEach(f => f.mirror(on)); }); lens.render(renderer, scene, rig.cam, under, vd, q === 'low' ? 0 : 4);
+    if (!draw) return; stats?.draw(world,beaver.mouth,!!perf);renderer.info.reset(); if(world.inside){roam.lodge.render(renderer,beaver,vd);return} env.mist.visible = !under; water.update(renderer, scene, rig.cam, world, race?.rivals ?? habitat.swimmers, under, vd, [env.mist, ...env.inMirrorOff], on => { env.mirror(on); beaver.mirror(on); habitat.mirror(on); foes.forEach(f => f.mirror(on)); }); lens.render(renderer, scene, rig.cam, under, vd, q === 'low' ? 0 : 4);
   };
   const drops = (w: World, type: string, k: number) => { const bx = w.x - Math.sin(w.yaw) * .62, bz = w.z + Math.cos(w.yaw) * .62; if (w.under && type !== 'dive') return; if (type === 'flap') fx.splash(bx, bz, w.vx * .4, w.vz * .4, Math.round((w.roam?8+9*w.effort:4) * k), w.roam?.8:.55); if (type === 'dash' || type === 'surface' || type === 'dive' || type === 'enter') fx.splash(w.x, w.z, w.vx * .5, w.vz * .5, Math.round(26 * k), 1); if (type === 'bump') fx.splash(w.x + Math.sin(w.yaw) * .4, w.z - Math.cos(w.yaw) * .4, 0, 0, 12, .8); if (type === 'dive') for (let i = 0; i < 26 * k; i++) fx.emit(w.x + (Math.random() - .5) * .4, w.y - Math.random() * .15, w.z + (Math.random() - .5) * .7, w.vx * .7, -.2, w.vz * .7, .006 + Math.random() * .02, 3, true); };
   const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}.${Math.floor(t * 10 % 10)}`, ORD = ['', '1st', '2nd', '3rd', '4th'];
@@ -115,7 +130,7 @@ async function boot() {
     }
     const start=performance.now();frame(Math.min(ms / 1000, .1)); if (perf) perf.textContent = `${(1000 / avg).toFixed(0)} fps  ${q} x${ratio.toFixed(2)}  ${renderer.info.render.calls} draws  ${(renderer.info.render.triangles / 1e6).toFixed(2)} M tris
 ${ms.toFixed(1)} ms · GPU ${stats?.end()} · JS ${(performance.now()-start).toFixed(1)} ms · ${world.gnawing?'gnaw':world.diving?'dive':world.carry?.drag?'drag':world.carry?'carry':world.mode} ${world.x.toFixed(1)}, ${world.z.toFixed(1)}
-${world.branches.filter(b=>b.afloat&&!b.anchored).length} drifting / ${world.branches.length} wood · ${habitat.swimmers.length} kits · ${world.flowAt(world.x,world.z).speed.toFixed(2)} m/s
+${world.branches.filter(b=>b.afloat&&!b.anchored).length} drifting / ${world.branches.length} wood · ${habitat.swimmers.length} family · ${world.flowAt(world.x,world.z).speed.toFixed(2)} m/s
 ${env.activeTiles} tiles · current ${Math.round(Math.atan2(world.flowAt(world.x,world.z).x,-world.flowAt(world.x,world.z).z)*180/Math.PI)}° · depth ${Math.max(0,world.waterRise(world.x,world.z)-ground(world.x,world.z)).toFixed(2)} m`; };
   let stats:Diagnostics|undefined;let perf = location.hash === '#perf' ? $('perf') : null; if (perf) perf.hidden = false;
   if ((window as any).__TEST) { (window as any).game = { get race() { return race; }, get count() { return count; }, set count(v) { count = v; }, roam, habitat, beaver, fx, lens,  sound,  world, rig, frame, begin, renderer, pick, keys, scene, show, input, get prev() { return prev; }, place(s: number, u = 0) { world.z = -s; world.x = centre(s) + u; world.yaw = 0; prev = snap(); rig.snap(); } }; frame(1 / 60, false); show('menu'); $('load').remove(); (window as any).ready = true; return; }

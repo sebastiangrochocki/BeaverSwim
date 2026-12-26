@@ -2,7 +2,7 @@ import { clamp, ground, segDist, type Log } from './river.ts';
 import { trunksNear, type Branch } from './forest.ts';
 import type { World } from './world.ts';
 
-export interface Dam { x: number; z: number; rise: number }
+export interface Dam { x: number; z: number; rise: number; pieces:Branch[] }
 const samples = [-.5, -.25, 0, .25, .5];
 const mass = (b: Pick<Branch, 'r' | 'len'>) => Math.PI * b.r * b.r * b.len * 570;
 
@@ -79,7 +79,7 @@ export function rebuildDams(w: World) {
     if (group.length < 3) continue;
     const x = group.reduce((s,b) => s+b.x, 0) / group.length;
     const z = group.reduce((s,b) => s+b.z, 0) / group.length;
-    w.dams.push({ x, z, rise: Math.min(.13, .022 * group.length) });
+    w.dams.push({ x, z, pieces:group, rise: Math.min(.13, .022 * group.length) });
   }
 }
 
@@ -135,6 +135,17 @@ export function driftWood(w: World, dt: number) {
     c.yaw = target + clamp((c.yaw ?? target) - target, -.27, .27) * (c.drag ? .93 : .8);
     constrainGrip(w);
   }
+  // The interlocked crown resists surface passage. A deep dive clears its toe.
+  if(!w.under)for(const dam of w.dams)for(const b of dam.pieces){
+    if(Math.abs(w.z-b.z)>b.len+1)continue;
+    const q=closest(b,w.x,w.z),span=.28+b.r;
+    if(q.d>=span)continue;
+    const nx=q.d>1e-6?(w.x-q.cx)/q.d:Math.sin(b.yaw);
+    const nz=q.d>1e-6?(w.z-q.cz)/q.d:Math.cos(b.yaw);
+    const inward=Math.min(0,nx*w.vx+nz*w.vz);
+    w.x+=nx*(span-q.d);w.z+=nz*(span-q.d);
+    w.vx-=nx*inward;w.vz-=nz*inward;
+  }
   for (const b of w.branches) {
     if (Math.abs(b.z - w.z) > 75 || Math.abs(b.x - w.x) > 75) continue;
     if (!b.afloat && b.y !== undefined && b.vy === undefined) continue;
@@ -152,7 +163,7 @@ export function driftWood(w: World, dt: number) {
         if (b.vy < -.85) w.events.push({ type:'clack', power:.25 });
       }
       b.y = rest;
-      b.vx = b.vz = b.w = 0; b.vy = undefined;
+      b.vx = b.vz = b.w = 0; delete b.vy;
       continue;
     }
     b.y ??= w.waterRise(b.x,b.z); b.pitch ??= 0;

@@ -35,7 +35,34 @@ export class Sound {
   }
   mute(m: boolean) { this.muted = m; if (this.c) this.master.gain.setTargetAtTime(m ? 0 : .8, this.c.currentTime, .1); }
   private burst(f: number, g: number, len: number, q = 1) { const c = this.c; if (!c || c.state !== 'running') return; const s = c.createBufferSource(), b = c.createBiquadFilter(), a = c.createGain(), t = c.currentTime; s.buffer = this.noise; b.type = 'bandpass'; b.Q.value = q; b.frequency.setValueAtTime(f * 1.5, t); b.frequency.exponentialRampToValueAtTime(f * .5, t + len); a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + len * .15); a.gain.exponentialRampToValueAtTime(.001, t + len); s.connect(b).connect(a).connect(this.master); s.start(t, Math.random() * 3, len + .05); }
+  // Short, breathy nasal whines. A pair of formants, jitter and a soft
+  // attack keep these distinct from the forest birds' pure whistles.
+  private call(young:boolean,power:number) {
+    const c=this.c;
+    if(!c||c.state!=='running')return;
+    let t=c.currentTime;
+    const count=young?(Math.random()<.45?3:2):1;
+    for(let i=0;i<count;i++){
+      const voice=c.createOscillator(),breath=c.createBufferSource(),noise=c.createGain();
+      const tract=c.createBiquadFilter(),nose=c.createBiquadFilter(),envelope=c.createGain();
+      const duration=(young?.22:.35)+Math.random()*.14, f=(young?480:228)*(1+Math.random()*.34);
+      voice.type='sawtooth';breath.buffer=this.noise;noise.gain.value=.18;
+      tract.type='lowpass';tract.frequency.value=young?2600:1350;
+      nose.type='peaking';nose.frequency.value=young?1280:680;nose.gain.value=6;nose.Q.value=2;
+      for(let j=0;j<=16;j++){
+        const u=j/16, contour=.84+.29*Math.sin(Math.PI*u)-.14*u+.023*Math.sin(u*19)+.05*(Math.random()-.5);
+        voice.frequency.linearRampToValueAtTime(f*contour,t+duration*u);
+      }
+      envelope.gain.setValueAtTime(0,t);
+      envelope.gain.linearRampToValueAtTime(power*.09,t+.052);
+      envelope.gain.exponentialRampToValueAtTime(.0001,t+duration);
+      breath.connect(noise).connect(tract);voice.connect(tract).connect(nose).connect(envelope).connect(this.master);
+      voice.start(t);voice.stop(t+duration);breath.start(t,Math.random()*2,duration);
+      t+=duration+.05+Math.random()*.14;
+    }
+  }
   event(type: string, p: number) {
+    if(type==='kit'||type==='churr')this.call(type==='kit',p);
     if(type==='gnaw'){this.burst(1450+Math.random()*800,.29,.12,1.8);this.burst(410,.17,.08)}
     if(type==='crack'){this.burst(950,.5,.32);this.burst(225,.45,.45)}
     if(type==='timber'){this.burst(95,.9,.77);this.burst(2200,.2,1.1,.5)}

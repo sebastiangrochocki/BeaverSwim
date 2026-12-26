@@ -7,10 +7,10 @@ import type { makeTextures } from './common.ts';
 
 type Point = { x: number; z: number };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
-const territories = [[13, 1], [238, -1], [427, 1]].map(([s, side]) => ({
+export const territories = [[13, 1], [238, -1], [427, 1]].map(([s, side]) => ({
   x: centre(s) + side * (halfWidth(s) - .45), z: -s, side,
 }));
-const radius = 1.36;
+
 
 // Outer poles lean into a core of mud and brush. Shorter sticks cross the
 // long ones at irregular angles. Each lodge costs two draws before shadows.
@@ -47,19 +47,34 @@ function lodge(seed: number, pole: THREE.BufferGeometry, bark: THREE.Material, m
 export class Habitat {
   private kit: Beaver;
   private actor: World;
-  private lodges: THREE.Group[] = [];
+  readonly lodges: THREE.Group[] = [];
   private pos = new THREE.Vector3();
   private seed = 0;
   private families = territories.map(() => ({
-    x: 0, z: 0, yaw: 0, phase: 0, seen: false, met: false, following: false, returning: false,
+    x: 0, z: 0, yaw: 0, phase: 0, seen: false, met: false, following: false, returning: false, held:false,
   }));
   private active = -1;
+  private relatives: {body:Beaver, actor:World, phase:number}[] = [];
+  private lift = 0;
+  private callIn = 1;
+  private heldAt = new THREE.Vector3();
+  private pickup = new THREE.Vector3();
+  private pickupYaw=0;
+  get carrying(){ return !!this.families[this.active]?.held; }
   constructor(scene: THREE.Scene, geo: (n:string) => THREE.BufferGeometry, node: (n:string) => THREE.Object3D,
-    tex: ReturnType<typeof makeTextures>, private world: World) {
+    tex: ReturnType<typeof makeTextures>, private world: World, private player: Beaver) {
     this.actor = new World(7, world, true);
     this.actor.roam = this.actor.free = true;
     this.kit = new Beaver(geo, node, tex, {fur: 1.16});
-    this.kit.setKit(); this.kit.root.visible = false; scene.add(this.kit.root);
+    for(const scale of [.91,.70]){
+      const body=new Beaver(geo,node,tex,{fur:scale+.09});
+      body.root.scale.setScalar(scale); body.root.visible=false; body.setLayers(3);
+      scene.add(body.root);
+      const actor=new World(7,world,true);
+      actor.free=actor.roam=true;
+      this.relatives.push({body,actor,phase:0});
+    }
+    this.kit.setKit();this.kit.root.scale.setScalar(.435); this.kit.root.visible = false; scene.add(this.kit.root);
     const pole = new THREE.CylinderGeometry(.63, 1, 1, 6);
     const bark = new THREE.MeshStandardMaterial({roughness:.79});
     const mud = new THREE.MeshStandardMaterial({color:0x493725, roughness:.97, bumpMap:tex.grain, bumpScale:.06});
@@ -70,15 +85,24 @@ export class Habitat {
     this.load(undefined);
   }
   save() { return { seed: this.seed, families: this.families.map(f => ({...f})) }; }
-  get swimmers() { return this.world.roam && this.kit.root.visible ? [this.actor] : []; }
+  mirror(on:boolean){
+    if(this.kit.root.visible)this.kit.mirror(on);
+    for(const {body} of this.relatives)if(body.root.visible)body.mirror(on);
+  }
+  get swimmers() {
+    const active=this.relatives.filter(r=>r.body.root.visible).map(r=>r.actor);
+    if(this.kit.root.visible&&!this.carrying)active.unshift(this.actor);
+    return this.world.roam?active:[];
+  }
   load(data?: ReturnType<Habitat['save']>) {
     this.seed = data?.seed ?? Math.floor(Math.random() * 0x7fffffff);
     const rand = rng(this.seed); this.active = -1;
+    this.lift=this.player.cradle=0; this.callIn=1;
     this.families = territories.map(({x,z,side}, i) => {
       const saved = data?.families?.[i];
       if (saved && Number.isFinite(saved.x + saved.z + saved.phase + saved.yaw)) return {...saved};
       return {x:x-side*(2.2+rand()), z:z+rand()*2-1, yaw:-side*1.57, phase:rand()*15,
-        seen:false, met:false, following:false, returning:false};
+        seen:false, met:false, following:false, returning:false, held:false};
     });
   }
   markers() {
@@ -92,6 +116,8 @@ export class Habitat {
   action() {
     const f = this.families[this.active], w = this.world;
     if (!w.roam || !f || w.carry || w.under) return '';
+    if(f.held)return 'Set kit down';
+    if(w.mode==='walk' && distance(f,w)<1.45 && distance(w,territories[this.active])<19.9)return 'Lift kit';
     if (f.following) return 'Let kit return';
     if (distance(f,w)>2.25 || w.dash>0 || Math.abs(w.rel)>1.65) return '';
     return 'Guide kit';
@@ -99,6 +125,11 @@ export class Habitat {
   use() {
     if (!this.action()) return;
     const f = this.families[this.active];
+    this.world.events.push({type:'kit',power:.85}); this.callIn=4;
+    if(f.held){f.held=false;f.following=false;f.returning=true;return}
+    if(this.action()==='Lift kit'){
+      this.pickup.set(f.x,this.actor.y,f.z);this.pickupYaw=f.yaw;
+      f.held=true;f.following=false;f.returning=false;return}
     f.following = !f.following; f.returning = !f.following;
   }
 
@@ -106,8 +137,12 @@ export class Habitat {
     const w = this.world;
     if (!w.roam) return;
     const i = territories.findIndex(home => distance(w,home)<38);
+    if(this.carrying&&this.active!==i){
+      const f=this.families[this.active]; f.held=false; f.returning=true;this.lift=this.player.cradle=0;
+    }
     if (i<0) { this.active = -1; return; }
     const home = territories[i], f = this.families[i], a = this.actor;
+    const radius=1.36*this.lodges[i].scale.x;
     const d = distance(w,home), near = distance(w,f), at = distance(f,home);
     if (d<24) f.seen = true;
     if (near<7) f.met = true;
@@ -118,8 +153,33 @@ export class Habitat {
       w.vx -= closing*nx; w.vz -= closing*nz;
     }
     if (i!==this.active) {
+      for(const [j,r] of this.relatives.entries()){
+        r.phase=this.seed%31+j*Math.PI;
+        r.actor.x=home.x-home.side*(radius+1+j);r.actor.z=home.z+(j?2:-2);
+        r.actor.y=0;r.actor.yaw=0;
+      }
+      if(f.held)this.lift=this.player.cradle=1;
       this.active = i; a.rel = a.phase = a.yawRate = 0;
-      a.y = Math.max(0,ground(f.x,f.z)+.113);
+      a.y = Math.max(0,ground(f.x,f.z)+.084);
+    }
+    this.familyStep(home,radius);
+    if(near<9&&!w.under&&(this.callIn-=DT)<=0){
+      this.callIn=6+Math.random()*8;
+      w.events.push({type:Math.random()<.75?'kit':'churr',power:1-near/10});
+    }
+    if(f.held&&(w.mode==='swim'||w.carry||d>20||near>3)){
+      f.held=false;f.following=d<=18&&!w.carry;f.returning=!f.following;
+    }
+    this.lift=clamp(this.lift+(f.held?1:-1)*DT*1.85,0,1);
+    this.player.cradle=this.lift*this.lift*(3-2*this.lift);
+    if(f.held){
+      // Walk slowly and brace the hind legs while the forepaws are occupied.
+      w.vx*=.85;w.vz*=.85;w.yawRate*=.91;
+      f.x=w.x+.51*Math.sin(w.yaw);f.z=w.z-.51*Math.cos(w.yaw);
+      f.yaw=w.yaw;
+      a.x=f.x;a.z=f.z;a.yaw=f.yaw;a.time+=DT;a.mode='walk';
+      a.rel=a.effort=a.yawRate=0;a.y=w.y-.10;
+      return;
     }
     if (f.following && (near>5.5 || d>18 || w.under || w.dash>0 || w.carry)) {
       f.following = false; f.returning = true;
@@ -175,17 +235,61 @@ export class Habitat {
     a.effort = Math.min(1,a.rel*1.2);
     a.phase += DT*6.28*(a.mode==='walk' ? 3.8*a.rel : .38+1.46*a.effort);
     a.soak = a.mode==='swim'?1:Math.max(0,a.soak-DT*.05);
-    const target = Math.max(g+.113,water+.005*Math.sin(f.phase*2.7));
+    const target = Math.max(g+.084,water+.005*Math.sin(f.phase*2.7));
     a.y += (target-a.y)*.32;
   }
+  private familyStep(home:typeof territories[number],radius:number){
+    const w=this.world;
+    for(const [i,r] of this.relatives.entries()){
+      const a=r.actor;
+      r.phase+=DT*(i?.27:.16);
+      const tx=home.x-home.side*(radius+1.4+.88*Math.cos(r.phase)), tz=home.z+(i?3.3:5.2)*Math.sin(r.phase);
+      const angle=Math.atan2(tx-a.x,a.z-tz)-a.yaw;
+      a.yawRate=clamp(Math.atan2(Math.sin(angle),Math.cos(angle))*3,-2,2);
+      a.yaw+=a.yawRate*DT;
+      a.rel=Math.min(.91,Math.hypot(tx-a.x,tz-a.z))*(.55+.45*Math.cos(angle));
+      a.x+=Math.sin(a.yaw)*a.rel*DT;a.z-=Math.cos(a.yaw)*a.rel*DT;
+      const avoid=(p:Point,span:number)=>{
+        const d=distance(a,p);
+        if(d>0&&d<span){a.x+=(a.x-p.x)*(span/d-1);a.z+=(a.z-p.z)*(span/d-1)}
+      };
+      avoid(home,radius+.28);avoid(this.actor,.62);
+      if(!w.under)avoid(w,.87);
+      if(i)avoid(this.relatives[0].actor,.78);
+      for(const rock of w.rocks)if(Math.abs(a.z-rock.z)<3)avoid(rock,rock.r+.24);
+      a.effort=a.rel;a.time+=DT;a.phase+=DT*(3+4*a.rel);
+      a.y=w.waterRise(a.x,a.z)+.007*Math.sin(a.phase*.63);
+    }
+  }
+
   update(dt:number) {
     const w = this.world;
     this.lodges.forEach((group,i) => { group.visible = w.roam && distance(w,territories[i])<75; });
     const f = this.families[this.active];
     const visible = w.roam && !!f && distance(w,f)<26;
+    for(const {body,actor} of this.relatives){
+      body.root.visible=w.roam&&this.active>=0&&distance(actor,w)<23;
+      if(body.root.visible){
+        body.setLayers(distance(w,actor)<5 ? 4 : 2);
+        body.update(actor,this.pos.set(actor.x,actor.y,actor.z),actor.yaw,dt,actor.yawRate*.25);
+      }
+    }
     this.kit.root.visible = visible;
     if (!visible) return;
-    this.kit.setLayers(distance(w,f)<5 ? 7 : 3);
-    this.kit.update(this.actor, this.pos.set(f.x,this.actor.y,f.z),f.yaw,dt,clamp(this.actor.yawRate*.32,-1,1));
+    this.kit.setLayers(distance(w,f)<5 ? 7 : 2);
+    this.pos.set(f.x,this.actor.y,f.z);
+    const k=this.player.cradle;
+    let yaw=f.yaw;
+    if(this.carrying&&k<1){
+      this.pos.copy(this.pickup);
+      const delta=this.pickupYaw-yaw;
+      yaw+=(1-k)*Math.atan2(Math.sin(delta),Math.cos(delta));
+    }
+    if(k>0){
+      this.player.cradlePoint(this.heldAt);
+      this.pos.lerp(this.heldAt,k);
+    }
+    this.kit.nestled=k;
+    this.kit.update(this.actor,this.pos,yaw,dt,clamp(this.actor.yawRate*.32,-1,1));
   }
 }

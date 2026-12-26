@@ -3,6 +3,7 @@ import {ground} from '../sim/river.ts';
 import {trunksNear} from '../sim/forest.ts';
 import type {World} from '../sim/world.ts';
 import {CornerMap} from './corner-map.ts';
+import {Lodge} from './lodge.ts';
 import {Cutting} from './cutting.ts';
 import type {Environment} from './environment.ts';
 import type {Habitat} from './habitat.ts';
@@ -12,12 +13,14 @@ const key='riverbound.valley.v1';
 export class Roam {
   map=new CornerMap(id('chart') as HTMLCanvasElement);
   cuts:Cutting;
+  lodge:Lodge;
   private held=false;
   private pressed=false;
   private timer=0;
   private visited=new Set<string>();
   private hidden=false;
-  constructor(private w:World,env:Environment,readonly habitat:Habitat){
+  constructor(private w:World,env:Environment,readonly habitat:Habitat,grain:T.Texture,young:import("./beaver.ts").Beaver){
+    this.lodge=new Lodge(w,habitat,grain,young);
     this.cuts=new Cutting(w,env);
     const start=()=>{if(w.roam&&document.body.dataset.state==='play')this.pressed=this.held=true};
     const release=()=>this.held=false;
@@ -39,7 +42,7 @@ export class Roam {
   }
   private write(){
     const {x,y,z,yaw,mode,branches,carry,logs,soak}=this.w;
-    const data={version:1,seed:7,player:{x,y,z,yaw,mode,soak},logs,branches,carry,cuts:this.cuts.save(),families:this.habitat.save(),visited:[...this.visited]};
+    const data={lodge:this.lodge.save(),version:1,seed:7,player:{x,y,z,yaw,mode,soak},logs,branches,carry,cuts:this.cuts.save(),families:this.habitat.save(),visited:[...this.visited]};
     try{localStorage.setItem(key,JSON.stringify(data))}catch{id('dist').textContent='Saving unavailable'}
   }
   begin(on:boolean){
@@ -52,6 +55,7 @@ export class Roam {
     try{data=on&&JSON.parse(localStorage.getItem(key)||'null')}catch{}
     if(!data||data.version!==1||data.seed!==7||!Number.isFinite(data.player?.x+data.player?.z+data.player?.y+data.player?.yaw)||!Array.isArray(data.branches))data=undefined;
     this.cuts.load(data?.cuts);this.habitat.load(data?.families);
+    this.lodge.load(data?.lodge);
     if(data){
       const {x,y,z,yaw,mode,soak}=data.player;
       Object.assign(w,{x,y,z,yaw,mode,soak,branches:data.branches,carry:data.carry});
@@ -62,13 +66,20 @@ export class Roam {
   returnToEntrance(){
     const w=this.w;
     Object.assign(w,{x:0,y:0,z:0,yaw:0,vx:0,vy:0,vz:0,yawRate:0,mode:'swim',under:false,diving:false,stuck:0,gnawing:false,dash:0});
-    this.map.clear();this.save();
+    this.lodge.index=-1;w.inside=false;this.map.clear();this.save();
   }
   step(input:{effort:number,steer:number}){
     const w=this.w,guide=this.habitat.action(),wood=w.carry||w.nearWood();
-    const cut=!wood&&!guide&&this.held;
-    if(this.pressed&&guide&&!wood)this.habitat.use();
-    w.step({...input,use:!!wood&&this.pressed,...(cut&&this.cuts.target()?{effort:0,steer:0}:{})});
+    if(this.pressed&&this.lodge.action()){
+      this.lodge.use();this.pressed=this.held=false;this.write();return;
+    }
+    if(w.inside){
+      this.lodge.walk(input);this.pressed=false;if(++this.timer%120===0)this.write();return;
+    }
+    const kit=this.habitat.carrying||guide==='Lift kit';
+    const cut=!kit&&!wood&&!guide&&this.held;
+    if(this.pressed&&guide&&(kit||!wood))this.habitat.use();
+    w.step({...input,use:!kit&&!!wood&&this.pressed,...(cut&&this.cuts.target()?{effort:0,steer:0}:{})});
     this.pressed=false;this.cuts.step(cut);this.habitat.step();
     if(++this.timer%120===0)this.write();
     this.visited.add(Math.floor(w.x/10)+','+Math.floor(w.z/10));
@@ -76,10 +87,14 @@ export class Roam {
   update(dt:number,frame:number,cam:T.PerspectiveCamera){
     this.habitat.update(dt);
     const w=this.w;if(!w.roam)return;
+    id('chart').hidden=w.inside||this.hidden;
+    id('mapToggle').hidden=w.inside;
     const t=this.cuts.target();
-    const label=w.carry?(w.carry.drag?'Release log':'Place branch'):w.nearWood()?'Take wood':this.habitat.action()||(t?'Hold to gnaw · '+this.cuts.progress(t)+'%':'');
+    const guide=this.habitat.action();
+    const label=this.lodge.action()||((guide==='Lift kit'||this.habitat.carrying)?guide:w.carry?(w.carry.drag?'Release log':'Place branch'):w.nearWood()?'Take wood':this.habitat.action()||(t?'Hold to gnaw · '+this.cuts.progress(t)+'%':''));
     id('interact').hidden=!label;
     if(label)id('interact').textContent=(matchMedia('(pointer:coarse)').matches?'':'E   ')+label;
+    if(w.inside)return;
     if(!this.hidden&&(frame%5===0||this.timer<6))this.map.update(w,w.trees,w.x,w.z,w.yaw,this.habitat.markers(),this.cuts,this.visited);
     if(cam.position.y<0)return;
     const p=cam.position;

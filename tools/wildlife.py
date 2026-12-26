@@ -1,5 +1,7 @@
 """Rebuild Castor canadensis. Run with blender -b --factory-startup -P tools/wildlife.py"""
 import bpy as b
+import json
+from mathutils import Vector, Quaternion, Matrix
 from math import sin, cos, tau, pi
 from pathlib import Path
 from random import Random
@@ -23,18 +25,23 @@ def bone(name, parent, x,y,z, length=.045):
 
 bone('Root',None,0,0,0)
 bone('Pelvis','Root',0,-.17,-.03,.15)
-bone('Back','Pelvis',0,-.02,-.03,.14)
-bone('Neck','Back',0,.12,.00,.155)
+bone('Lumbar','Pelvis',0,-.09,-.03,.07)
+bone('Back','Lumbar',0,-.02,-.03,.085)
+bone('Thorax','Back',0,.065,-.012,.055)
+bone('Brood','Thorax',0,.167,-.224,.03)
+bone('Neck','Thorax',0,.12,.00,.155)
 bone('Skull','Neck',0,.275,.04,.16)
 bone('Jaw','Skull',0,.387,.025,.11)
 bone('Grip','Skull',0,.523,.003)
+bone('Caudal','Pelvis',0,-.30,-.03,.10)
 for i in range(3):
-    bone('Blade'+str(i),'Blade'+str(i-1) if i else 'Pelvis',0,-.40-i*.099,-.064,-.096)
+    bone('Blade'+str(i),'Blade'+str(i-1) if i else 'Caudal',0,-.45-i*.109,-.064,-.109)
 for side,s in [('L',-1),('R',1)]:
     bone('Hip'+side,'Pelvis',s*.115,-.175,-.06)
     bone('Heel'+side,'Hip'+side,s*.141,-.227,-.163)
-    bone('Shoulder'+side,'Neck',s*.095,.187,-.065)
-    bone('Wrist'+side,'Shoulder'+side,s*.085,.209,-.171)
+    bone('Shoulder'+side,'Thorax',s*.124,.114,-.004)
+    bone('Elbow'+side,'Shoulder'+side,s*.146,.105,-.095)
+    bone('Wrist'+side,'Elbow'+side,s*.108,.206,-.172)
 b.ops.object.mode_set(mode='OBJECT')
 rig.show_in_front=True
 rig.data.display_type='STICK'
@@ -45,7 +52,7 @@ def weights(t, knots):
         if t<d:
             u=(t-a)/(d-a)
             u=u*u*(3-2*u)
-            return {A:1-u,D:u}
+            return {A:1-u,D:u} if A!=D else {A:1}
     return {knots[-1][1]:1}
 
 v=[]; f=[]; cols=[]; ws=[]; uv=[]
@@ -106,55 +113,158 @@ def finish(name,rough,sub=1):
     for a in v,f,cols,ws,uv:a.clear()
 
 def coat(x,y,z):
-    chin=max(0,min(1,(y-.35)*9))*(1-min(1,max(0,z-.045)*13))
-    gain=(.92+.19*cos(y*31+x*13)+rng.uniform(-.20,.2))*(1-.23*max(0,-z*6))
-    return (.165+.22*chin)*gain,(.072+.145*chin)*gain,(.029+.085*chin)*gain
+    # Pale cheeks, dark undercoat and longer guard hairs over the shoulders.
+    bib=max(0,min(1,(y-.284)*7))*max(0,min(1,(.105-z)*18))
+    cheek=max(0,min(1,(y-.27)*7))*max(0,min(1,(abs(x)-.051)*23))
+    gain=(.96+.06*cos(y*31+x*13)+rng.uniform(-.19,.2))*(1-.18*max(0,-z*6))
+    return (.158+.18*bib+.078*cheek)*gain,(.072+.109*bib+.045*cheek)*gain,(.035+.053*bib+.02*cheek)*gain
 
 def spine(x,y,z):
-    return weights(y,[(-.16,'Pelvis'),(.02,'Back'),(.19,'Neck'),(.33,'Skull')])
+    if y<-.212:
+        return weights(-y,[(.212,'Pelvis'),(.38,'Caudal'),(.50,'Blade0'),(.61,'Blade1'),(.718,'Blade2')])
+    return weights(y,[(-.16,'Pelvis'),(-.08,'Lumbar'),(.016,'Back'),(.095,'Thorax'),(.194,'Neck'),(.307,'Skull')])
 
-loft([(-.45,-.065,.044,.032),(-.39,-.06,.08,.068),(-.34,-.037,.139,.129),(-.245,-.022,.181,.166),(-.14,-.024,.193,.173),(-.03,-.031,.176,.161),(.094,-.032,.152,.151),(.178,-.013,.143,.141),(.237,.01,.123,.123),(.292,.043,.108,.103),(.352,.063,.104,.099),(.399,.066,.094,.097),(.43,.066,.083,.086),(.462,.06,.073,.065),(.498,.057,.06,.048),(.524,.062,.047,.034),(.537,.067,.024,.021)],coat,spine,32,power=.91)
-loft([(.37,.02,.046,.026),(.44,.001,.058,.032),(.494,.001,.042,.024),(.52,.006,.02,.014)],coat,'Jaw')
+def body_colour(x,y,z):
+    skin=(.048,.038,.033)
+    if y<-.50:return skin
+    amount=max(0,min(1,(y+.50)*11))
+    return tuple(a+(f-a)*amount for a,f in zip(skin,coat(x,y,z)))
+
+# One closed shell with shared quads from the paddle's edge to the snout.
+# The caudal section gradually flattens where the coat gives way to scales.
+loft([(-.779,-.064,.007,.002),(-.776,-.064,.021,.005),(-.763,-.064,.044,.009),
+      (-.74,-.064,.068,.013),(-.701,-.064,.086,.015),(-.652,-.064,.095,.017),
+      (-.594,-.064,.093,.019),(-.532,-.064,.08,.022),(-.496,-.064,.072,.025),
+      (-.465,-.064,.075,.031),(-.438,-.061,.086,.043),(-.41,-.054,.103,.062),
+      (-.385,-.046,.121,.087),(-.358,-.035,.143,.112),(-.33,-.024,.163,.136),
+      (-.30,-.014,.18,.155),(-.265,-.007,.196,.171),(-.218,-.003,.205,.182),(-.156,.001,.213,.186),
+      (-.098,.004,.215,.187),(-.043,.005,.211,.185),(.016,.006,.201,.18),
+      (.078,.012,.196,.181),(.13,.021,.184,.174),(.187,.026,.162,.157),
+      (.231,.035,.15,.143),(.273,.043,.14,.132),(.312,.054,.126,.118),
+      (.352,.066,.122,.113),(.394,.07,.117,.103),(.423,.069,.104,.09),
+      (.45,.063,.096,.079),(.485,.055,.086,.068),(.518,.052,.065,.05),
+      (.537,.058,.043,.036),(.544,.061,.023,.021)],body_colour,spine,32,power=.97)
+loft([(.36,.02,.046,.026),(.438,-.002,.071,.036),(.488,-.007,.054,.03),(.522,.002,.033,.018)],coat,'Jaw')
 for s in (-1,1):
-    loft([(.42,.055,.018,.02,s*.039),(.461,.046,.032,.041,s*.046),(.504,.047,.032,.032,s*.035),(.53,.043,.017,.021,s*.023)],coat,'Skull')
-    loft([(.313,.127,.013,.012,s*.081),(.328,.133,.026,.032,s*.086),(.34,.134,.025,.031,s*.087),(.344,.136,.017,.02,s*.089),(.334,.137,.012,.014,s*.089)],(.042,.019,.009),'Skull')
-finish('Pelt',.85)
-dark=(.013,.009,.007)
-for s in (-1,1):
-    loft([(.423,.101,.006,.007,s*.07),(.435,.102,.013,.013,s*.075),(.446,.103,.011,.011,s*.074),(.45,.103,.004,.004,s*.073)],(.004,.003,.003),'Skull')
-    loft([(.531,.082,.003,.002,s*.011),(.545,.083,.006,.004,s*.012),(.551,.084,.004,.002,s*.012)],(.001,.001,.001),'Skull',10)
-    loft([(-.006,-.519,.005,.004,s*.006),(.003,-.521,.006,.005,s*.006),(.024,-.519,.006,.006,s*.006)],(.59,.174,.018),'Skull',10,'z',.55)
-    for i in range(10):
-        y=.481+rng.random()*.04
-        z=.036+rng.random()*.028
-        loft([(y,z,.001,.001,.045*s),(y+.018,z+.009,.00065,.00065,.089*s),(y+.031,z+rng.uniform(-.04,.034),.0002,.0002,s*rng.uniform(.122,.16))],(.25,.172,.12),'Skull',4)
-loft([(.51,.073,.027,.02),(.534,.073,.029,.019),(.545,.074,.023,.017),(.549,.075,.014,.011)],dark,'Skull',20,power=.77)
-finish('Details',.24)
-loft([(-.725,-.064,.014,.004),(-.708,-.064,.056,.01),(-.666,-.064,.079,.014),(-.605,-.064,.083,.017),(-.518,-.064,.068,.021),(-.461,-.064,.045,.026),(-.396,-.064,.049,.028)],(.048,.038,.033),lambda x,y,z:weights(-y,[(.37,'Pelvis'),(.44,'Blade0'),(.55,'Blade1'),(.65,'Blade2')]),20)
-finish('Paddle',.47)
+    loft([(.42,.055,.023,.026,s*.049),(.461,.044,.043,.049,s*.058),(.506,.042,.044,.046,s*.047),(.535,.046,.022,.023,s*.034)],coat,'Skull')
+    loft([(.301,.13,.017,.02,s*.092),(.317,.144,.027,.039,s*.10),(.329,.147,.027,.039,s*.104),(.337,.149,.023,.032,s*.104),(.33,.151,.018,.024,s*.103)],(.049,.024,.014),'Skull')
 for s,side in [(-1,'L'),(1,'R')]:
     for hind in (False,True):
         leg=('Hip' if hind else 'Shoulder')+side
         paw=('Heel' if hind else 'Wrist')+side
-        x,y=(s*.141,-.227) if hind else (s*.085,.209)
-        w=.053 if hind else .028
-        loft([(-.191,-y,w*.43,.02,x),(-.163,-y,w*.52,.025,x),(-.131,-y+.035,w*.67,.037,x),(-.094,-y+.013,w,.059,x),(-.046,-y-.023,w*1.14,.067,x),(-.015,-y-.03,w*.7,.044,x*.84)],coat,lambda x,y,z:weights(-z,[(.135,leg),(.188,paw)]),16,'z')
-        length=.125 if hind else .063
-        loft([(y-.021,-.177,w*.33,.017,x),(y,-.18,w*.53,.023,x),(y+length*.58,-.188,w,.011,x),(y+length*.84,-.191,w*.9,.005,x)],(.05,.032,.022),paw)
+        x,y=(s*.141,-.227) if hind else (s*.108,.206)
+        w=.054 if hind else .034
+        if hind:
+            # Full haunch blends into the upper flank, narrowing at the hock.
+            loft([(-.191,-y,.023,.02,x),(-.163,-y,.041,.039,x),
+                  (-.132,-y+.014,.049,.069,x),(-.095,-y-.004,.071,.095,x*.94),
+                  (-.036,-y-.031,.085,.112,x*.93),(.021,-y-.046,.08,.096,x*.88),
+                  (.068,-y-.056,.059,.074,x*.78),(.101,-y-.06,.032,.037,x*.67)],
+                 coat,lambda x,y,z:weights(-z,[(.13,leg),(.187,paw)]),20,'z')
+        else:
+            loft([(-.18,-.21,.021,.022,s*.108),(-.16,-.19,.032,.03,s*.113),
+                  (-.132,-.154,.039,.043,s*.134),(-.108,-.116,.045,.054,s*.146),
+                  (-.08,-.099,.044,.057,s*.146),(-.04,-.103,.049,.063,s*.134),
+                  (.006,-.113,.055,.063,s*.12),(.04,-.112,.045,.05,s*.101)],coat,
+                  lambda x,y,z:weights(-z,[(.064,leg),(.107,'Elbow'+side),(.149,'Elbow'+side),(.188,paw)]),16,'z')
+finish('Pelt',.85)
+dark=(.013,.009,.007)
+for s in (-1,1):
+    # Inset ear leather, curved brow, cornea, limbal ring and moist nose.
+    loft([(.326,.15,.014,.021,s*.104),(.333,.152,.017,.021,s*.102),(.335,.153,.011,.014,s*.104)],(.026,.012,.007),'Skull',12)
+    loft([(.394,.115,.008,.009,s*.094),(.408,.115,.015,.014,s*.103),(.423,.114,.013,.012,s*.103),(.432,.112,.006,.006,s*.096)],(.004,.003,.002),'Skull')
+    loft([(.393,.129,.006,.004,s*.098),(.411,.13,.01,.005,s*.104),(.432,.123,.007,.004,s*.097)],(.088,.046,.021),'Skull',10)
+    loft([(.414,.12,.001,.001,s*.114),(.416,.12,.002,.002,s*.115),(.418,.119,.001,.001,s*.115)],(.78,.74,.67),'Skull',6)
+    loft([(.534,.082,.005,.003,s*.018),(.551,.085,.008,.005,s*.019),(.56,.084,.005,.004,s*.018)],(.001,.001,.001),'Skull',10)
+    loft([(-.012,-.52,.005,.004,s*.006),(.003,-.521,.006,.005,s*.006),(.024,-.519,.006,.006,s*.006)],(.59,.174,.018),'Skull',10,'z',.55)
+    for i in range(16):
+        y=.468+rng.random()*.045
+        z=.036+rng.random()*.031
+        loft([(y,z,.001,.001,.064*s),(y+.01,z+.004,.00094,.00094,.095*s),(y+.016,z+rng.uniform(-.041,.033),.00018,.00018,s*rng.uniform(.134,.183))],(.372,.262,.184),'Skull',4)
+loft([(.512,.074,.035,.021),(.535,.073,.04,.025),(.554,.073,.032,.023),(.558,.075,.019,.016)],dark,'Skull',20,power=.77)
+finish('Details',.29)
+for s,side in [(-1,'L'),(1,'R')]:
+    for hind in (False,True):
+        paw=('Heel' if hind else 'Wrist')+side
+        x,y=(s*.141,-.227) if hind else (s*.108,.206)
+        w=.054 if hind else .034
+        length=.125 if hind else .079
+        loft([(y-.031,-.17,w*.42,.019,x),(y,-.177,w*.78,.023,x),(y+length*.42,-.184,w,.016,x),(y+length*(.84 if hind else .58),-.19,w*.88,.007,x)],(.051,.031,.023),paw)
         for i in range(-2,3):
             l=length*(1-.042*i*i)
-            r=.009 if hind else .005
-            loft([(y+l*.27,-.183,r,r,x+i*w*.24),(y+l*.71,-.189,r,r,x+i*w*.45),(y+l,-.193,r*.75,r*.72,x+i*w*.55),(y+l+.008,-.199,.001,.001,x+i*w*.56)],(.031,.022,.017),paw,7)
+            r=.009 if hind else .0067
+            loft([(y+l*.27,-.183,r,r,x+i*w*.24),(y+l*.71,-.189,r,r,x+i*w*.45),(y+l,-.193,r*.75,r*.72,x+i*w*.51)],(.033,.021,.014),paw,7)
+            loft([(y+l*.88,-.193,r*.67,r*.6,x+i*w*.51),(y+l+.004,-.196,r*.52,r*.51,x+i*w*.52),(y+l+.009,-.205,.001,.001,x+i*w*.52)],(.139,.099,.063),paw,6)
 finish('Feet',.58)
 
-b.ops.wm.save_as_mainfile(filepath=str(root/'art/Castor.blend'),compress=True)
-for obj in list(b.context.scene.objects):
-    if obj.type=='MESH':
-        b.context.view_layer.objects.active=obj
-        b.ops.object.modifier_apply(modifier='Sculpt preview')
-        # Subdivision occasionally overshoots a rigid weight by a float ULP.
-        for vertex in obj.data.vertices:
-            for group in vertex.groups:
-                group.weight=max(0,min(group.weight,1))
-        assert not obj.data.validate()
+# Export the game asset from disposable, evaluated copies in the rest pose.
+parts=list(rig.children)
+cages={obj:obj.data for obj in parts}
+for obj in parts:
+    obj.data=obj.data.copy()
+    b.context.view_layer.objects.active=obj
+    b.ops.object.modifier_apply(modifier='Sculpt preview')
+    # Subdivision occasionally overshoots a rigid weight by a float ULP.
+    for vertex in obj.data.vertices:
+        for group in vertex.groups:
+            group.weight=max(0,min(group.weight,1))
+    assert not obj.data.validate()
 b.ops.export_scene.gltf(filepath=str(root/'src/assets/castor.glb'),export_animations=False,export_vertex_color='ACTIVE',export_yup=True)
+
+for obj in parts:
+    temporary=obj.data
+    obj.data=cages[obj]
+    b.data.meshes.remove(temporary)
+    mod=obj.modifiers.new('Sculpt preview','SUBSURF')
+    mod.levels=1
+    mod.render_levels=2
+    b.context.view_layer.objects.active=obj
+    b.ops.object.modifier_move_up(modifier=mod.name)
+
+# Inspection scene. The kit shares the subdivision cages with its parent
+# but has its own armature. It follows the same chest socket as in the game.
+kit=rig.copy()
+kit.name='Kit'
+kit.data=rig.data.copy()
+b.context.collection.objects.link(kit)
+kit.scale=(.435,)*3
+kit.rotation_euler.x=1.38
+socket=kit.constraints.new('COPY_LOCATION')
+socket.target=rig
+socket.subtarget='Brood'
+for part in parts:
+    young=part.copy()
+    young.name='Kit '+part.name
+    b.context.collection.objects.link(young)
+    young.parent=kit
+    young.modifiers['Pose'].object=kit
+
+# Snapshot of the runtime solve. Each row is a parent-relative translation,
+# XYZW quaternion and scale. Remove the bind transform for Blender pose space.
+sample=json.loads((root/'tools/cradle_pose.json').read_text())
+for actor,role in [(rig,'adult'),(kit,'kit')]:
+    for name,row in sample[role].items():
+        pb=actor.pose.bones[name]
+        rest=pb.parent.bone.matrix_local.inverted() @ pb.bone.matrix_local
+        rot=Quaternion((row[6],*row[3:6])).normalized()
+        pb.matrix_basis=rest.inverted() @ Matrix.LocRotScale(Vector(row[:3]),rot,Vector(row[7:]))
+    actor.data.name=actor.name+' skeleton'
+b.context.view_layer.update()
+b.ops.object.select_all(action='DESELECT')
+rig.select_set(True)
+b.context.view_layer.objects.active=rig
+b.context.scene.name='Riverbound • Carry'
+for area in b.context.screen.areas:
+    if area.type!='VIEW_3D':continue
+    view=area.spaces.active
+    view.overlay.show_overlays=False
+    view.shading.type='SOLID'
+    view.shading.color_type='VERTEX'
+    view.shading.show_cavity=True
+    view.shading.cavity_type='BOTH'
+    view.shading.show_shadows=True
+    view.region_3d.view_perspective='ORTHO'
+    view.region_3d.view_location=(0,-.06,.135)
+    view.region_3d.view_rotation=Vector((1.16,-1,-.34)).to_track_quat('-Z','Y')
+    view.region_3d.view_distance=1.12
+b.ops.wm.save_as_mainfile(filepath=str(root/'art/Castor.blend'),compress=True)

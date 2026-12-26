@@ -1,3 +1,5 @@
+import {GroundAO,sediment,splat,soilNormals,soilRoughness} from './riverbed.ts';
+import {fern,shafts,scatterGrove} from './grove.ts';
 import * as THREE from 'three';
 import { beach, centre, ground, halfWidth, noise2, rng, smooth } from '../sim/river.ts';
 import { tryTree, type TreeSpot } from '../sim/forest.ts';
@@ -15,12 +17,20 @@ function solid(tex: Tex, key: string, scale: number, moss: number, rough = .92) 
     s.uniforms.grain = { value: tex.grain };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;varying vec3 vWN;').replace('#include <fog_vertex>', `#include <fog_vertex>
       vec4 wp4=vec4(transformed,1.);mat3 nm3=mat3(modelMatrix);\n#ifdef USE_INSTANCING\nwp4=instanceMatrix*wp4;nm3=nm3*mat3(instanceMatrix);\n#endif\nvW=(modelMatrix*wp4).xyz;vWN=normalize(nm3*objectNormal);`);
+    const bark = key==='trunk' ? `
+      vec2 strips=vec2(dot(vW.xz,vec2(.73,.56)),vW.y*.095);
+      strips.x+=.028*(gx.b+gy.b+gz.b);
+      vec3 ridges=texture2D(grain,strips*10.8).rgb;
+      float fissure=smoothstep(.35,.68,ridges.b);
+      diffuseColor.rgb*=mix(vec3(.52,.47,.42),vec3(1.44,1.26,1.15),fissure);
+      gT.rg+=.19*(ridges.rg-.5);` : '';
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;varying vec3 vWN;uniform sampler2D grain;vec3 gT;')
       .replace('#include <color_fragment>', `#include <color_fragment>
       vec3 bw=pow(abs(vWN),vec3(4.));bw/=bw.x+bw.y+bw.z;vec3 gp=vW*${scale.toFixed(2)};
       vec3 gx=texture2D(grain,gp.zy).rgb,gy=texture2D(grain,gp.xz).rgb,gz=texture2D(grain,gp.xy).rgb;gT=gx*bw.x+gy*bw.y+gz*bw.z;
       float big=texture2D(grain,vW.xz*.31+vW.y*.2).b;diffuseColor.rgb*=.45+1.15*gT.b;
-      float ms=smoothstep(.45,.8,vWN.y*.75+big*.5+gT.b*.2-.12)*${moss.toFixed(2)}*smoothstep(.12,.32,vW.y);diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.060,.082,.018)*(.5+gT.b),ms);
+      ${bark}
+      float ms=smoothstep(.45,.8,vWN.y*.75+big*.5+gT.b*.2-.12)*${moss.toFixed(2)}*smoothstep(.12,.32,vW.y);diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.076,.124,.016)*(.38+1.35*gT.b),ms);
       float wet=1.-smoothstep(.03,.15+.10*big,vW.y);diffuseColor.rgb*=mix(1.,.38,wet);`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.22,wet);')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -29,6 +39,10 @@ function solid(tex: Tex, key: string, scale: number, moss: number, rough = .92) 
 }
 
 export class Environment {
+  private animal={value:new THREE.Vector4()};
+  private upright={value:0};
+  private ao=new GroundAO();
+  private rays:ReturnType<typeof shafts>;
   private barkChunks:THREE.InstancedMesh[]=[];
   private terrainTiles: {mesh: THREE.Mesh, z:number, full: THREE.BufferAttribute, coarse: THREE.BufferAttribute}[]=[];
   private batches: {mesh:THREE.InstancedMesh, matrices:THREE.Matrix4[],range:number}[]=[];
@@ -42,10 +56,10 @@ export class Environment {
     const inst = (g: THREE.BufferGeometry, m: THREE.Material, list: THREE.Matrix4[], cast = true, colors?: THREE.Color[]) => { const i = new THREE.InstancedMesh(g, m, list.length); list.forEach((x, k) => i.setMatrixAt(k, x)); colors?.forEach((c, k) => i.setColorAt(k, c)); i.castShadow = cast; i.receiveShadow = true; i.computeBoundingSphere(); this.group.add(i); return i; };
     // rocks: gameplay boulders, then stones along the banks
     const rk: THREE.Matrix4[][] = [[], [], [], []], st: THREE.Matrix4[][] = [[], [], [], []];
-    for (const o of world.rocks) { dummy.position.set(o.x, o.h - o.r * .78, o.z); dummy.rotation.set(0, o.rot, 0); dummy.scale.set(o.r, o.r * 1.15, o.r); dummy.updateMatrix(); rk[o.kind].push(dummy.matrix.clone()); }
+    for (const o of world.rocks) { dummy.position.set(o.x, o.h - o.r * .78, o.z); dummy.rotation.set(0, o.rot, 0); dummy.scale.set(o.r, o.r * 1.15, o.r); dummy.updateMatrix(); rk[o.kind].push(dummy.matrix.clone()); this.ao.shade(o.x,o.z,o.r*1.8,.85); }
     for (let i = 0; i < 1500; i++) {
       const s = -20 + R() * 420, side = R() < .5 ? -1 : 1, hw = halfWidth(s), b = beach(s, side), t = side * (hw + (R() * R() * (b > .3 ? 5 : 2.2) - .75)), x = centre(s) + t, g = ground(x, -s), r = .05 + Math.pow(R(), 4) * (.55 - .3 * b); if (g > .7 || g < -.45) continue;
-      dummy.position.set(x, g + r * .12, -s); dummy.rotation.set(R() * .5, R() * 6.28, R() * .5); dummy.scale.set(r, r * .85, r * (.8 + R() * .5)); dummy.updateMatrix(); st[i % 4].push(dummy.matrix.clone());
+      dummy.position.set(x, g + r * .12, -s); dummy.rotation.set(R() * .5, R() * 6.28, R() * .5); dummy.scale.set(r, r * .85, r * (.8 + R() * .5)); dummy.updateMatrix(); st[i % 4].push(dummy.matrix.clone());this.ao.shade(x,-s,r*1.73,.80);
     }
     rk.forEach((l,i)=>{if(l.length)this.batches.push({mesh:inst(geo('rock'+i),rockM,l),matrices:l,range:72})}); st.forEach((l, i) => { const m = inst(geo('stone' + i), rockM, l, false); this.batches.push({mesh:m,matrices:l,range:23}); this.inMirrorOff.push(m); });
     for (const l of world.logs) { const m = new THREE.Mesh(geo('log' + l.kind), barkM); m.scale.set(l.len / 3, l.r / .165, l.r / .165); m.castShadow = m.receiveShadow = true; this.group.add(m); this.logMeshes.push(m); }
@@ -67,6 +81,8 @@ export class Environment {
       const spots: TreeSpot[][] = [[],[],[]]; const s0 = c * 40, trees: THREE.Matrix4[][] = [[], [], []], tint: THREE.Color[][] = [[], [], []], reeds: THREE.Matrix4[] = [], grass: THREE.Matrix4[] = [], weed: THREE.Matrix4[] = [];
       for (let i = 0; i < 190; i++) {
         const spot = tryTree(R, s0); if (!spot) continue; woods.push(spot); spots[spot.kind].push(spot);
+        this.ao.shade(spot.x,spot.z,spot.trunk*3.3,.93);
+        this.ao.shade(spot.x,spot.z,2.1,.24);
         dummy.position.set(spot.x, spot.y, spot.z); dummy.rotation.set(spot.rotX, spot.rotY, spot.rotZ); dummy.scale.set(spot.sx, spot.sy, spot.sz); dummy.updateMatrix(); trees[spot.kind].push(dummy.matrix.clone());
         tint[spot.kind].push(new THREE.Color().setHSL(spot.hue, spot.sat, spot.lit));
       }
@@ -85,6 +101,8 @@ export class Environment {
         const x = centre(s) + side * (hw + .35 + Math.pow(R(), 1.6) * 9), g = ground(x, -s); if (g > .16 && b < .6) { dummy.position.set(x, g - .02, -s); dummy.rotation.set(0, R() * 6.28, 0); dummy.scale.setScalar(.7 + R() * 1.1); dummy.updateMatrix(); grass.push(dummy.matrix.clone()); }
       }
       for (let i = 0; i < 230; i++) { const s = s0 + R() * 40, t = (R() * 2 - 1) * halfWidth(s) * .9, x = centre(s) + t, g = ground(x, -s); if (g > -.45 || noise2(s * .3, t * .5 + 60) < .5) continue; const h = Math.min(1.5, (-g - .22) * 1.3); dummy.position.set(x, g - .02, -s); dummy.rotation.set(-.35 - R() * .3, R() * .8 - .4, 0); dummy.scale.set(.9, h * (.6 + R() * .6), .9); dummy.updateMatrix(); weed.push(dummy.matrix.clone()); }
+      for(const a of grass)this.ao.shade(a.elements[12],a.elements[14],.37,.56);
+      for(const a of reeds)this.ao.shade(a.elements[12],a.elements[14],.49,.62);
       const ch = { z: -(s0 + 20), near: [] as THREE.Object3D[], far: [] as THREE.Object3D[], small: [] as THREE.Object3D[], weed: null as THREE.Object3D | null };
       trees.forEach((l, k) => { if (!l.length) return; ch.near.push(inst(geo('spruce' + k), needle, l, true, tint[k])); const f = inst(distant[k], needle, l, false, tint[k]); ch.far.push(f); const bark = inst(geo('trunk'), trunkM, l, false);
         bark.userData.z=ch.z; this.barkChunks.push(bark); const meshes = [ch.near[ch.near.length-1] as THREE.InstancedMesh, f, bark];
@@ -92,6 +110,16 @@ export class Environment {
       if (reeds.length) ch.small.push(inst(geo('reeds'), blade, reeds, true)); if (grass.length) { const m = inst(geo('grass'), blade, grass, false); ch.small.push(m); this.batches.push({mesh:m,matrices:grass,range:24}); this.inMirrorOff.push(m); } if (weed.length) { const m = inst(geo('grass'), blade, weed, false); ch.weed = m; this.batches.push({mesh:m,matrices:weed,range:13}); this.inMirrorOff.push(m); } this.chunks.push(ch);
     }
     this.world.plant(woods);
+    const {fronds,stones}=scatterGrove(), plant=fern();
+    const fernMat=this.foliage(new THREE.MeshStandardMaterial({map:plant.texture,alphaTest:.32,side:THREE.DoubleSide,vertexColors:true,roughness:.8}),'fern',.035,.85,false);
+    const herbs=inst(plant.geometry,fernMat,fronds,false);
+    const moss=inst(geo('stone1'),solid(tex,'moss',1.8,1),stones,false);
+    this.batches.push({mesh:herbs,matrices:fronds,range:21},{mesh:moss,matrices:stones,range:18});
+    for(const a of fronds)this.ao.shade(a.elements[12],a.elements[14],.51,.49);
+    for(const a of stones)this.ao.shade(a.elements[12],a.elements[14],.48,.65);
+    this.rays=shafts(tex.grain,this.wind);
+    this.group.add(this.rays);
+    this.inMirrorOff.push(herbs,moss,this.rays);
     this.mist = this.makeMist(R); this.group.add(this.mist);
     // drifting autumn leaves
     const lg = new THREE.BufferGeometry(), P: number[] = [], I: number[] = []; P.push(0, .004, 0); for (let i = 0; i < 10; i++) { const a = i / 10 * 6.283, r = .6 + .4 * Math.cos(a) * Math.cos(a) + (i % 2) * .14; P.push(Math.cos(a) * r * 1.2, .06 * Math.sin(a * 2), Math.sin(a) * r * .75); I.push(0, 1 + (i + 1) % 10, 1 + i); } lg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); lg.setIndex(I); lg.computeVertexNormals();
@@ -106,23 +134,35 @@ export class Environment {
       // light glowing through thin leaves when they stand between us and the sun
       s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 sunV;').replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         {vec3 sv=normalize(mat3(viewMatrix)*sunV);float th=pow(max(dot(normalize(vViewPosition),-sv),0.),3.);float shd=1.;\n#if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0\nshd=receiveShadow?getShadow(directionalShadowMap[0],directionalLightShadows[0].shadowMapSize,directionalLightShadows[0].shadowIntensity,directionalLightShadows[0].shadowBias,directionalLightShadows[0].shadowRadius,vDirectionalShadowCoord[0]):1.;\n#endif\nreflectedLight.directDiffuse+=diffuseColor.rgb*vec3(1.25,.98,.42)*(th*2.2+.22)*${glow.toFixed(2)}*mix(.25,1.,shd);}`);
-      if (tree) s.fragmentShader = s.fragmentShader.replace('#include <alphatest_fragment>', '{vec2 tz=vMapUv*vec2(512.,256.);float ml=max(0.,.5*log2(max(dot(dFdx(tz),dFdx(tz)),dot(dFdy(tz),dFdy(tz)))));diffuseColor.a*=1.+ml*.42;}\n#include <alphatest_fragment>').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal=normalize(vNormal);');
+      if (tree) s.fragmentShader = s.fragmentShader.replace('#include <alphatest_fragment>', '{diffuseColor.a*=smoothstep(1.95,2.95,length(vViewPosition));vec2 tz=vMapUv*vec2(512.,256.);float ml=max(0.,.5*log2(max(dot(dFdx(tz),dFdx(tz)),dot(dFdy(tz),dFdy(tz)))));diffuseColor.a*=1.+ml*.42;}\n#include <alphatest_fragment>').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal=normalize(vNormal);');
     }) as THREE.MeshStandardMaterial;
   }
   private terrain(tex: Tex) {
     const off: number[] = []; for (let i = -120; i <= 120; i++) { const u = i / 120; off.push(Math.sign(u) * (Math.abs(u) * 13 + Math.pow(Math.abs(u), 2) * 62)); }
+    const soil=sediment(false),gravel=sediment(true);
     const m = new THREE.MeshStandardMaterial({ roughness: .95 }); inject(m, 'ground', s => {
-      s.uniforms.grain = { value: tex.grain }; s.uniforms.wv = this.wind; s.uniforms.wn = { value: tex.water };
+      s.uniforms.animal=this.animal;
+      s.uniforms.upright=this.upright;
+      s.uniforms.grain = { value: tex.grain }; s.uniforms.groundAO={value:this.ao.texture};s.uniforms.soilTile={value:soil};s.uniforms.shingleTile={value:gravel};s.uniforms.wv = this.wind; s.uniforms.wn = { value: tex.water };
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;varying vec3 vWN;attribute float beach;varying float vB;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=position;vWN=normal;vB=beach;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;varying vec3 vWN;varying float vB;uniform sampler2D grain,wn;uniform float wv;vec3 g1,g2;float peb;')
-        .replace('#include <color_fragment>', `vec2 vq=vW.xz+vW.y*vec2(.8,.55);g1=texture2D(grain,vq*.9).rgb;g2=texture2D(grain,vW.xz*.11).rgb;vec3 g3=texture2D(grain,vq.yx*3.3).rgb;
-        float up=smoothstep(.10,.55,vW.y+g2.b*.35-.15)*(1.-vB*.9);vec3 stone=mix(vec3(.085,.070,.050),vec3(.21,.185,.145),g1.b*.6+g3.b*.5-.05);stone*=.55+.9*g3.b;
-        vec3 soil=mix(vec3(.050,.034,.020),vec3(.115,.078,.042),g1.b);vec3 mossC=mix(vec3(.030,.042,.010),vec3(.095,.105,.028),g1.b*g3.b*2.);float mo=smoothstep(.40,.62,g2.b+g1.b*.25-.06);
-        vec3 col=mix(stone,mix(soil,mossC,mo),up);float wet=1.-smoothstep(.02,.20,vW.y+g1.b*.06);col*=mix(1.,.42,wet);
-        if(vW.y<0.&&fogDensity<.5){float ca=texture2D(wn,vW.xz*.42+wv*vec2(.03,.05)).b*texture2D(wn,vW.zx*.36-wv*vec2(.04,.02)).b;col*=.75+smoothstep(.22,.55,ca)*1.3*exp(vW.y*1.6);}
-        diffuseColor.rgb=col;`)
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=fogDensity>.5?.95:mix(.95,.32,wet);')
-        .replace('#include <normal_fragment_maps>', `vec3 dn=vec3((g1.r*2.-1.)+(g3.r*2.-1.)*.7,0.,(g1.g*2.-1.)+(g3.g*2.-1.)*.7);normal=normalize(normal+mat3(viewMatrix)*dn*.75);`);
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;varying vec3 vWN;varying float vB;uniform sampler2D grain,wn,groundAO,soilTile,shingleTile;uniform float wv;')
+        .replace('#include <common>', '#include <common>\nuniform vec4 animal;uniform float upright;')
+        .replace('#include <color_fragment>',splat+`
+          // Near-field ambient occlusion below the belly, feet and tail.
+          vec2 offsetXZ=vW.xz-animal.xy;
+          if (animal.w>0. && dot(offsetXZ,offsetXZ)<1.2) {
+            vec2 forward=vec2(sin(animal.z),-cos(animal.z));
+            vec2 at=vec2(abs(dot(offsetXZ,vec2(-forward.y,forward.x))),dot(offsetXZ,forward));
+            vec2 pad=(at-vec2(.14+.016*upright,-.169+.023*upright))*vec2(12.,9.);
+            vec2 toes=(at-vec2(.108,.24))*vec2(17.,13.);
+            vec2 belly=(at-vec2(0.,-.03-.048*upright))*vec2(4.4,2.85);
+            vec2 blade=(at-vec2(0.,-.52))*vec2(9.,6.);
+            float occlusion=1.65*exp(-dot(belly,belly))+2.*exp(-dot(pad,pad))
+                          +1.4*(1.-upright)*exp(-dot(toes,toes))+.77*exp(-dot(blade,blade));
+            diffuseColor.rgb*=exp(-occlusion*animal.w);
+          }`)
+        .replace('#include <roughnessmap_fragment>',soilRoughness)
+        .replace('#include <normal_fragment_maps>',soilNormals);
     });
     for (let c = 0; c < 9; c++) {
       const s0 = -50 + c * 64, rows = 80, pos: number[] = [], be: number[] = [], idx: number[] = [], nor: number[] = [];
@@ -147,8 +187,12 @@ export class Environment {
   /** The water mirror uses the light version of every tree. */
   mirror(on: boolean) { for (const c of this.chunks) if (c.near.length) { if (on) { c.near[0].userData.v = c.near[0].visible; c.near[0].userData.f = c.far[0].visible; } const v = on ? false : c.near[0].userData.v, f = on ? v || c.near[0].userData.v || c.near[0].userData.f : c.near[0].userData.f; c.near.forEach(o => o.visible = v); c.far.forEach(o => o.visible = f); } }
   setQuality(q: Quality) { this.lastCell=""; for (const c of this.chunks) for (const o of c.small) { const i = o as THREE.InstancedMesh; i.userData.n ??= i.count; i.count = Math.ceil(i.userData.n * PRESET[q].grass); } }
-  update(cam: THREE.Vector3, dt: number, q: Quality) {
+  update(cam: THREE.Vector3, dt: number, q: Quality, upright:number) {
     this.wind.value += dt; const w = this.world;
+    this.animal.value.set(w.x,w.z,w.yaw,w.mode==='walk'?1:0);
+    this.upright.value=upright;
+    this.rays.visible=cam.y>.01;
+    this.rays.material.uniforms.reach.value=q==='low'?20:q==='medium'?29:37;
     const cell=[Math.floor(cam.x/3),Math.floor(cam.z/3),q].join('/');
     if(this.lastCell!==cell){
       this.lastCell=cell;

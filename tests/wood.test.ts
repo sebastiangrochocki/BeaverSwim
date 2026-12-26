@@ -79,3 +79,12 @@ test('Free Swim wood actions cannot alter a run', () => {
   assert.equal(w.nearWood(),false); assert.equal(w.carry,null);
   assert.equal(w.waterRise(0,0),0); assert.deepEqual(w.flowAt(0,0),current(0,0));
 });
+
+test('connected wood stops surface passage but allows dives underneath',()=>{
+  const w=bare();
+  w.rocks.push({x:-1,z:0,r:.5,h:.4,kind:0,rot:0});
+  w.branches=[.05,1,1.95].map(x=>({...wood(x,0),anchored:true}));
+  w.rebuildDams();w.x=1;w.z=.15;w.vz=-1;
+  driftWood(w,DT);assert.ok(w.z>.30);assert.equal(w.vz,0);
+  w.under=true;w.z=.15;driftWood(w,DT);assert.equal(w.z,.15);
+});

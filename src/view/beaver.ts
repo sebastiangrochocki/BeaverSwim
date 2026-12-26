@@ -2,13 +2,28 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import castorUrl from '../assets/castor.glb?inline';
 
-import { makeCoat } from './coat.ts';
+import { paddleSkin, posePaddle } from './paddle.ts';
+import { Forelimb } from './cradle.ts';
+import { guardHairs, makeCoat, tips } from './coat.ts';
 let coat:THREE.DataTexture;
 let castor: THREE.Group;
+let guards:THREE.BufferGeometry;
+let shellGeometry:THREE.BufferGeometry;
 export async function loadWildlife() {
   coat=makeCoat();
   const bytes = Uint8Array.from(atob(castorUrl.split(',')[1]), c=>c.charCodeAt(0));
   castor = (await new GLTFLoader().parseAsync(bytes.buffer,'')).scene;
+  const skin=(castor.getObjectByName('Pelt') as THREE.SkinnedMesh).geometry;
+  guards=guardHairs(skin);
+  // Share the vertex buffers but skip the bare paddle in every fur draw.
+  shellGeometry=new THREE.BufferGeometry();
+  for(const [name,attr] of Object.entries(skin.attributes))shellGeometry.setAttribute(name,attr);
+  const index=skin.index!, fur:number[]=[];
+  for(let i=0;i<index.count;i+=3){
+    const a=index.getX(i),b=index.getX(i+1),c=index.getX(i+2);
+    if(Math.min(skin.attributes.position.getZ(a),skin.attributes.position.getZ(b),skin.attributes.position.getZ(c))<.494)fur.push(a,b,c);
+  }
+  shellGeometry.setIndex(fur);
 }
 import * as THREE from 'three';
 import { clamp, ground } from '../sim/river.ts';
@@ -34,6 +49,7 @@ export class Beaver {
     for (const n of ['hindL', 'hindR', 'foreL', 'foreR']) add(n, at(n, this.pose), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .5 }));
   }
   private wildlife?: THREE.Group;
+  private hairs?:THREE.SkinnedMesh;
   private wildLayers: THREE.SkinnedMesh[] = [];
   private bones: Record<string, THREE.Bone> = {};
   private helper?: THREE.SkeletonHelper;
@@ -41,6 +57,12 @@ export class Beaver {
   private bite = 0;
   private stride = 0;
   private furWet = 0;
+  cradle=0;
+  nestled=0;
+  private reach=new Forelimb();
+  cradlePoint(out:THREE.Vector3){
+    return this.bones.Brood?.getWorldPosition(out)??out.copy(this.root.position);
+  }
   setKit() { this.kit = true; this.root.scale.setScalar(.55); }
   debugBones(on: boolean) {
     if (this.wildlife && on && !this.helper) {
@@ -61,26 +83,34 @@ export class Beaver {
     });
     const feet = rig.getObjectByName('Feet') as THREE.SkinnedMesh;
     const leather = (feet.material as THREE.MeshStandardMaterial).clone();
-    leather.color.setScalar(.42);
+    leather.color.setScalar(.85);
     leather.roughness=.76;
     feet.material=leather;
-    const tail = rig.getObjectByName('Paddle') as THREE.SkinnedMesh;
-    tail.material = this.tailMat();
-    // Seat the hinge inside the rump so the paddle can break the surface.
-    this.bones.Blade0.scale.set(1.18,1.14,1);
     const pelt = rig.getObjectByName('Pelt') as THREE.SkinnedMesh;
-    pelt.material = (pelt.material as THREE.Material).clone();
+    // The paddle is part of the skin. Blend scale relief and roughness
+    // across the same strip where the shell layers taper to zero length.
+    pelt.material = paddleSkin(this.tex.grain);
+    const hairs=this.hairs=pelt.clone(false);
+    hairs.name='Guard hairs';
+    hairs.geometry=guards;
+    hairs.material=tips(this.u.soak,this.kit);
+    hairs.frustumCulled=hairs.castShadow=false;
+    pelt.parent!.add(hairs);
     // Reuse the game's fur function. Each layer shares geometry and bone matrices.
     const shells = this.shells[0].material as THREE.MeshStandardMaterial;
     for (let i=0;i<12;i++) {
       const layer = pelt.clone(false), m = layer.material = shells.clone();
+      layer.geometry=shellGeometry;
+      if(this.kit)m.color.set(0xffe6c9).multiplyScalar(1.75);
       layer.castShadow = false;
       layer.frustumCulled = false;
       m.onBeforeCompile = (shader, renderer) => {
         shells.onBeforeCompile(shader, renderer);
         shader.uniforms.guardIndex={value:i};
         shader.vertexShader = 'uniform float guardIndex;\n'+shader.vertexShader.replace('float(gl_InstanceID)', 'guardIndex')
-          .replaceAll('0.0190','0.0130');
+          .replaceAll('0.0190','(0.0130*(1.-smoothstep(.392,.493,position.z)))');
+        shader.fragmentShader=shader.fragmentShader.replace('if(vL>reach)discard;',
+          'if(vL>reach*(1.-smoothstep(.415,.491,vP.z+warp.b*.025))) discard;');
       };
       m.customProgramCacheKey = () => 'guardHair';
       this.wildLayers.push(layer);
@@ -93,34 +123,48 @@ export class Beaver {
       this.bones.Skull.scale.setScalar(1.24);
       this.bones.Blade0.scale.y = .79;
       this.bones.Pelvis.scale.y = .92;
-    } else this.bones.Skull.scale.setScalar(1.105);
+    } else this.bones.Skull.scale.setScalar(1.055);
   }
   private animateWild(w:World, dt:number, yaw:number, walk:number, effort:number) {
     this.tail.b.value.set(0,0); const B=this.bones, swim=1-walk;
     // The simulation tracks the water surface. Settle the rump and lift the neck
     // independently so the nostrils and carried branch stay above the surface.
     const surface=swim*(1-this.divK);
-    this.pose.position.y-=.107*surface;
-    this.pose.rotation.x+=.121*surface;
+    this.pose.position.y-=.091*surface;
+    this.pose.rotation.x+=.076*surface;
+    const c=this.cradle, baby=this.nestled;
+    // Counter-rotate the head as the haunches roll under the chest.
+    // Pitch the kit about its own belly rather than hanging it from the nose.
+    this.pose.rotation.x=this.pose.rotation.x*(1-baby)*(1-.78*c)+1.38*baby;
+    this.pose.rotation.z*=1-.8*Math.max(c,baby);
+    this.pose.position.y*=1-baby;
     const gnaw = w.gnawing;
     this.bite=damp(this.bite,gnaw?1:0,10,dt);
     const bite=this.bite, chew=Math.sin(w.time*19), hold=w.carry?1:0;
     this.furWet=w.soak;
     this.u.soak.value=this.furWet;
-    const layers=this.kit?Math.min(4,this.shells[0].count):Math.min(12,this.shells[0].count);
+    const layers=this.kit?Math.min(7,this.shells[0].count):Math.min(12,this.shells[0].count);
     this.u.layers.value=layers;
+    this.hairs!.visible=layers>6;
     this.wildLayers.forEach((m,i)=>m.visible=i<layers);
     const skin = (this.wildlife!.getObjectByName('Pelt') as THREE.SkinnedMesh).material as THREE.MeshStandardMaterial;
-    skin.color.setScalar(.65-.27*this.furWet);
+    skin.color.setScalar((this.kit?1.12:.72)-.27*this.furWet);
     skin.roughness=.91-.34*this.furWet;
     const moving = clamp(Math.abs(w.rel)*4,0,1);
     this.stride+=dt*(this.kit?w.rel:Math.hypot(w.vx,w.vz))*walk*2*Math.PI/.36/this.root.scale.x;
     const breathing=.011*Math.sin(w.time*2.7);
-    const groom=walk*(1-moving)*(1-bite)*(1-hold)*clamp((Math.sin(w.time*.5)-.86)*10,0,1);
-    B.Back.rotation.x=breathing+.13*bite+.075*groom;
-    B.Neck.rotation.x=.115*surface+.1*bite+.10*hold*surface-.13*hold*walk-.19*groom;
-    B.Skull.rotation.set(this.p.head.rotation.x*.74-.14*surface+.20*hold*surface+bite*(chew*.084-.19)-.18*groom,
-      this.roll*.5,this.look*(1-bite)*(1-hold*.8));
+    const groom=(1-baby)*(1-c)*walk*(1-moving)*(1-bite)*(1-hold)*clamp((Math.sin(w.time*.5)-.86)*10,0,1);
+    B.Pelvis.rotation.x=.97*c-.08*baby;
+    B.Pelvis.position.z=-.03+.033*c;
+    B.Lumbar.rotation.x=.105*c;
+    B.Back.rotation.x=-.06*c+breathing+.13*bite+.075*groom;
+    B.Thorax.rotation.x=-.19*c;
+    B.Thorax.position.y=.085-.015*c;
+    B.Brood.position.set(0,.075,-.217);
+    B.Neck.position.y=.055-.012*c-.012*baby;
+    B.Neck.rotation.x=-.375*c-.66*baby+.115*surface+.1*bite+.10*hold*surface-.13*hold*walk-.19*groom;
+    B.Skull.rotation.set(-.325*c-.65*baby+this.p.head.rotation.x*.74*(1-baby)*(1-c)-.14*surface+.20*hold*surface+bite*(chew*.084-.19)-.18*groom,
+      this.roll*.5*(1-baby),this.look*(1-bite)*(1-hold*.8)*(1-c)*(1-baby)-.10*c+.58*baby);
     B.Jaw.rotation.x=-.04*hold-.16*(1+chew)*bite;
     for (const [side,sign] of [['L',-1],['R',1]] as const) {
       const phi=w.phase+(sign>0 ? Math.PI*(1-this.divK):0);
@@ -129,32 +173,24 @@ export class Beaver {
       const step=Math.sin(this.stride)*moving*sign;
       const lift=Math.cos(this.stride)*moving*sign;
       // Local +Y points forward. Unfold the ankle during the backward power stroke.
-      hip.rotation.x=(-1.18+paddle*.58)*swim+step*.67*walk;
-      heel.rotation.x=(-.84-.35*Math.cos(phi))*swim-step*.67*walk;
+      hip.rotation.x=(-1.18+paddle*.58)*swim+step*.67*walk-.97*c-.98*baby;
+      heel.rotation.x=(-.84-.35*Math.cos(phi))*swim-step*.67*walk-.33*baby;
       heel.scale.x=1-.28*Math.max(0,Math.cos(phi))*swim;
-      arm.rotation.x=-1.05*swim-step*.72*walk+1.23*bite+groom*(1.55+.25*Math.sin(w.time*11));
-      paw.rotation.x=step*.72*walk-.56*bite;
-      const height=(f:number,r:number)=>ground(w.x+Math.sin(yaw)*f+Math.cos(yaw)*r,w.z-Math.cos(yaw)*f+Math.sin(yaw)*r);
+      const elbow=B['Elbow'+side];
+      arm.rotation.set(-1.05*swim-step*.72*walk+1.23*bite+groom*(1.55+.25*Math.sin(w.time*11))-.77*baby,0,0);
+      elbow.rotation.set(-.12*swim-.45*baby,0,0);
+      paw.rotation.set(step*.72*walk-.56*bite-.48*baby,0,0);
+      const height=(f:number,r:number)=>w.inside?0:ground(w.x+Math.sin(yaw)*f+Math.cos(yaw)*r,w.z-Math.cos(yaw)*f+Math.sin(yaw)*r);
       const contact=(f:number,r:number)=>clamp(height(f,r)-w.y+.20*this.root.scale.x-f*this.pose.rotation.x-r*this.roll,-.044,.044);
-      hip.position.x=sign*(.10-.023*swim);
-      hip.position.z=-.03+walk*(contact(-.19,sign*.14)+.043*Math.max(0,lift)-.035*step*step);
-      arm.position.z=-.065+walk*(contact(.22,sign*.09)+.031*Math.max(0,-lift)-.032*step*step);
+      hip.position.x=sign*(.115-.031*swim+.024*c);
+      const footZ=-.03-.033*c+walk*(1-baby)*(contact(-.16,sign*.16)+.043*Math.max(0,lift)-.035*step*step);
+      const flex=.97*c, footY=-.005+.036*c;
+      hip.position.y=footY*Math.cos(flex)+footZ*Math.sin(flex);
+      hip.position.z=footZ*Math.cos(flex)-footY*Math.sin(flex);
+      arm.position.set(sign*.124,.049,.008+(1-c)*(1-baby)*walk*(contact(.22,sign*.14)+.03*Math.max(0,-lift)-.035*step*step));
+      if(c>0)this.reach.solve(arm,elbow,paw,B.Brood,sign,c);
     }
-    // Crest before the downward crossing at phase π/2 (the simulation flap).
-    // The base rises through the wake, then the broad tip rolls flat.
-    const beat=Math.cos(w.phase), drive=clamp(effort*1.7,0,1);
-    const lift=drive*(Math.max(0,beat)**1.5-.29*Math.max(0,-beat));
-    B.Blade0.position.z=-.034+surface*(.144-clamp(w.y-w.waterRise(w.x,w.z),-.02,.03));
-    B.Blade0.position.y=-.23+surface*.088;
-    if(!this.kit)B.Blade0.scale.y=1.14+.24*surface;
-    for (let i=0;i<3;i++) {
-      const blade=B['Blade'+i];
-      blade.rotation.z=(i===0?Math.PI:0)+clamp(w.yawRate*.16,-.25,.25);
-      // Blade bones face backwards, so their local Y and X are inverted.
-      const bend=(i===0? .49*walk-.16*swim : i===2?-.40*walk:0)
-        +surface*(i===0?-.43-.19*lift:i===1?.38-.085*lift:.10-.08*Math.cos(w.phase-.4)*drive);
-      blade.rotation.x=i===0?bend:-bend;
-    }
+    posePaddle(B,walk,surface,c,baby,this.pose.rotation.x,w.y-w.waterRise(w.x,w.z),w.phase,effort,w.yawRate);
   }
   private fur(g: THREE.BufferGeometry, parent: THREE.Object3D, len: number, dens: number) {
     // skin
@@ -211,14 +247,14 @@ export class Beaver {
         .replace('#include <normal_fragment_maps>', 'normal=normalize(normal+mat3(viewMatrix)*vec3(hq.x,0.,hq.y)*.55*sc);'); };
     m.customProgramCacheKey = () => 'tail'; return m;
   }
-  mirror(on: boolean) { this.shells.forEach(s => s.visible = !on); this.wildLayers.forEach((s,i)=>s.visible=!on && i<this.u.layers.value); }
+  mirror(on: boolean) { if(this.hairs)this.hairs.visible=!on&&this.u.layers.value>6; this.shells.forEach(s => s.visible = !on); this.wildLayers.forEach((s,i)=>s.visible=!on && i<this.u.layers.value); }
   setLayers(n: number) { this.u.layers.value = n; this.shells.forEach(s => s.count = n); }
 
   update(w: World, pos: THREE.Vector3, yaw: number, dt: number, steer: number) {
     const swim = w.mode === 'swim', P = this.p, ph = w.phase; this.u.soak.value = w.soak; this.u.clk.value = w.time; this.u.yw.value.set(Math.cos(yaw), Math.sin(yaw)); this.divK = damp(this.divK, w.under || w.diving ? 1 : 0, 5, dt); const dv = this.divK, burst = w.dash > 0 ? 1 : 0; this.walkK = damp(this.walkK, swim ? 0 : 1, 5, dt); const k = this.walkK, s = 1 - k, eff = clamp(w.effort + burst * .5, 0, 1.4);
     this.root.position.copy(pos); this.root.rotation.set(0, -yaw, 0);
     // on land, follow the slope of the ground from nose to tail
-    const fx = Math.sin(yaw), fz = -Math.cos(yaw), hf = ground(pos.x + fx * .22, pos.z + fz * .22), hb = ground(pos.x - fx * .22, pos.z - fz * .22), pitchG = Math.atan2(hf - hb, .44);
+    const fx = Math.sin(yaw), fz = -Math.cos(yaw), hf = ground(pos.x + fx * .22, pos.z + fz * .22), hb = ground(pos.x - fx * .22, pos.z - fz * .22), pitchG = w.inside?0:Math.atan2(hf - hb, .44);
     this.roll = damp(this.roll, -w.yawRate * .20 * s + Math.sin(ph) * .030 * eff * s + Math.sin(ph) * .055 * k * (w.rel > .1 ? 1 : 0) + w.bump * .12 * Math.sin(w.time * 18), 9, dt);
     this.pose.rotation.set((.02 + .022 * Math.min(w.rel, 2)) * s * (1 - dv) + clamp(w.vy * .55, -.6, .6) * s * Math.max(dv, .3) + pitchG * k + Math.sin(ph * 2) * .012 * eff * s, 0, this.roll);
     this.pose.position.z = -Math.sin(ph * 2 - .6) * .008 * eff * s; this.pose.position.y = .012 * s + k * Math.abs(Math.sin(ph)) * .012;
